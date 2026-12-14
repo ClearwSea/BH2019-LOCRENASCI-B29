@@ -1,0 +1,54 @@
+"""JP 2.9 native bulletins and bridge banners, using the B24 layout."""
+import time
+
+CREDIT = '——来自 <color=#00C3FFFF>GITHUB/ClearwSea</color>\n鸣谢 @Hssssssssi、@你为什么不笑，以及各位AI。'
+GUIDE = (
+    '本游戏所展示内容为个人研究、学习及怀旧记录用途下进行的'
+    '<color=#FFD78AFF>非官方本地化恢复版本</color>，版权归属米哈游。\n\n'
+    '<color=#00C3FFFF>版本说明</color>\n'
+    '<color=#FF4040FF>1.详见左侧更新公告</color>\n\n' + CREDIT
+)
+UPDATE = (
+    '<color=#FF4040FF>该公告面向V0.1.0</color>。此版本由独立打包器进行构建，并未同整包进行完善验收，遇见BUG是正常情况，请提交issue反馈\n\n'
+    '<color=#00C3FFFF>本次修复与改进</color>\n'
+    '1.<color=#FF4040FF>首次发布</color>崩坏3·2019 独立版，尝试将2.9版本游戏离线化。\n'
+    '2.<color=#FF4040FF>尝试恢复</color>主线剧情、编年史及活动关卡。\n尝试修复结算异常、掉落缺失及任务无法完成的问题。\n'
+    '3.<color=#FF4040FF>尝试恢复</color>女武神养成、灵魂觉醒及增幅核心。\n尝试修复装备无法穿戴、战力显示异常及技能未生效的问题。\n'
+    '4.<color=#FF4040FF>尝试恢复</color>无尽深渊与迪拉克之海。每期可任选其一。\n通过<color=#00C3FFFF>GM控制台</color>重选后，两边的进度和领奖记录均保留。\n'
+    '5.<color=#FF4040FF>尝试恢复</color>开放世界的冒险委托、天命科技及机甲制造。\n'
+    '6.<color=#FF4040FF>尝试恢复</color>家园建设、探险、远征、宿舍训练及互动奖励。\n'
+    '7.<color=#FF4040FF>尝试还原</color>1.0～2.9版本的历史补给。\n可在<color=#00C3FFFF>GM控制台</color>切换扩充补给、扩充装备及精准补给A、B。\n各频道的保底进度随存档保留。\n'
+    '8.<color=#FF4040FF>尝试恢复</color>动态补给海报、装备整套保底及补给记录。\n'
+    '9.<color=#FF4040FF>尝试调整</color>商店分类、商品价格及材料获取途径。\n常规养成商品不限购，可在<color=#00C3FFFF>GM控制台</color>更换同类商品。\n'
+    '10.<color=#FF4040FF>尝试修复</color>装备强化、进化、锻造及词缀洗炼异常。\n'
+    '11.<color=#FF4040FF>尝试修复</color>背包满仓导致月签卡住的问题。\n腾出空间后<color=#00C3FFFF>重新登录</color>，系统会补发剩余奖励。\n'
+    '12.<color=#FF4040FF>尝试优化</color>新手福利及日常活跃奖励，技能点每次可买<color=#00C3FFFF>50点</color>。\n'
+    '13.<color=#FF4040FF>尝试优化</color>舰桥互动。摸头可快速提升好感度。\n未开放触摸的女武神仍通过气泡互动。\n'
+    '\n<color=#00C3FFFF>更新提示</color>\n'
+    '首次游玩请在启动页导入配套资源包，再新建或选择存档。\n本版本仅支持具备32位运行环境的安卓设备。\n'
+    '<color=#FF4040FF>覆盖安装前，请先在启动页导出当前存档并妥善保管。</color>\n\n'
+    '<color=#00C3FFFF>问题反馈</color>\n如遇异常，请提交issue，并尽可能提供游戏包版本、手机型号、操作步骤、使用角色及报错截图；涉及存档的问题，请同时保留并上传出错时的存档，方便复现与排查，感谢。\n\n' + CREDIT
+)
+
+
+def bulletin(save, body, c, catalog):
+    req = c.decode(body)
+    kind = req.get(1,[1])[0]
+    if type(kind) is not int or kind not in (0,1,2,3):
+        return 138, c.field(1,1), 1
+    ids = set(c.numeric_list(req,2))
+    whole = kind in (0,1)
+    # Both native tabs have separate read state. Use distinct IDs from the
+    # development placeholder, whose old cached content had no header.
+    rows = [(201910+tab,tab,1000,'V2.9离线版说明','announcement',GUIDE) for tab in (0,1)]
+    rows += [(201920+tab,tab,100,'更新公告V0.1.0','update',UPDATE) for tab in (0,1)]
+    rows += [(1,2,100,'2019','bridge1','崩坏3 · 2019'),
+             (2,2,90,'GitHub','bridge2','GitHub.com/ClearwSea')]
+    now = int(time.time())
+    out = bytearray(c.field(1,0))
+    for ident,tab,weight,label,key,text in rows:
+        if whole or ident in ids:
+            values = (ident,tab,weight,label,'','Event/Immediately/B29/'+key,
+                      '',text,0,1767225600,2145916800,now)
+            out += c.field(2,b''.join(c.field(i,v) for i,v in enumerate(values,1)))
+    return 138, bytes(out)+c.field(3,int(whole)), 0

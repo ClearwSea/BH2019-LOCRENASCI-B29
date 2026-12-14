@@ -1,0 +1,10 @@
+plugins { id 'com.android.application'; id 'com.chaquo.python' }
+android {
+    namespace 'local.bh3.host29'
+    compileSdk 35
+    defaultConfig { applicationId 'local.bh3.locrenasci.s29'; minSdk 24; targetSdk 28; versionCode 190; versionName '2.9.0'; ndk { abiFilters 'armeabi-v7a' } }
+    def assetDir = providers.gradleProperty('p10aAssetsDir').orNull
+    if (assetDir == null) throw new GradleException('Set -Pp10aAssetsDir to the staged runtime assets')
+    sourceSets.main.assets.srcDir assetDir
+}
+chaquopy { defaultConfig { version = '3.11'; if (System.getenv('P10A_BUILD_PYTHON')) buildPython(System.getenv('P10A_BUILD_PYTHON')) } }

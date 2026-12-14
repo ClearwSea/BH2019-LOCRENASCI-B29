@@ -1,0 +1,9 @@
+plugins {
+    id 'com.android.application' version '8.7.3' apply false
+    id 'com.chaquo.python' version '17.2.0' apply false
+}
+allprojects {
+    def work = providers.gradleProperty('p10aWorkDir').orNull
+    if (work == null) throw new GradleException('Set -Pp10aWorkDir to the external build directory')
+    layout.buildDirectory.set(file("${work}/${project == rootProject ? 'root' : project.name}"))
+}

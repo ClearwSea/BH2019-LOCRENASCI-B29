@@ -1,0 +1,5 @@
+* text=auto eol=lf
+# Python sources have byte hashes in the distribution manifest.
+*.py -text
+*.png binary
+tools/release29/app/NOTICE.txt -text
