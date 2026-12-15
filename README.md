@@ -51,88 +51,174 @@
 
 ## BH2019-LOCRENASCI-B29 是什么
 
-**崩坏3·2019 独立版**面向《崩坏3》日服 Android V2.9 客户端。你可以在 Windows 上用日服客户端、国服资源和配套补充包构建中文离线版。安装后，游戏与内置 Python 服务端都在手机上运行，日常游玩无需电脑常开。
+**BH2019-LOCRENASCI-B29**（崩坏3·2019 独立版）面向《崩坏3》2019 年日服 Android 2.9 客户端。你可以在 Windows 上构建手机用的 **A32** 版（`armeabi-v7a`）。游戏和内置 Python 本地服务都在 Android 设备上运行。
 
-本项目沿用 **总仓底座 + 版本构建主包** 的分发方式。[总仓](https://github.com/ClearwSea/BH-LOCRENASCI-Builder) 提供 Windows 离线打包器，本仓提供 B29 的自有源码与[版本发布](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/latest)。已有兼容底座的舰长可以直接导入 B29，与 B19、B24 共存。详见[更新日志](CHANGELOG.md)。
+本项目采用 **总仓底座 + 版本构建主包** 分离架构：通用 Windows 离线打包器底座位于 [BH-LOCRENASCI-Builder](https://github.com/ClearwSea/BH-LOCRENASCI-Builder)，本仓库提供 2019（V2.9）版本的构建主包与全部自有源码，可从 [Releases](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/latest) 下载主包 ZIP 后直接导入底座使用。版本变更见 [更新日志](CHANGELOG.md)。
 
 > [!NOTE]
-> - **AI / LLM / Agent 入口**　请先阅读总仓的[通用 Agent 使用说明](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/blob/main/docs/agent-guide.md)（[English](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/blob/main/docs/agent-guide.en.md)）和 [B29 专属速查](docs/agent-guide.md)，与用户确认目标版本及已有材料。
-> - 本项目主要采用 **VIBECODING** 方式开发。欢迎[提交 Issue](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/issues)，请附启动页版本、设备型号、Android 版本、复现步骤和脱敏截图。
+> - **AI / LLM / Agent 入口**：如果你是 AI/LLM/Agent，请先阅读总仓的 [Agent 使用说明：构建与游玩（通用版）](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/blob/main/docs/agent-guide.md)（[English](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/blob/main/docs/agent-guide.en.md)）和 [B29 专属说明](docs/agent-guide.md)（[English](docs/agent-guide.en.md)），先与用户确认目标版本与已有材料。
+> - 项目主要采用 **VIBECODING** 方式开发。实测范围见下方设备列表，部分玩法仍在完善。
+> - 仓库内项目不代表最新开发进度；开发者可在此基础上自行扩展与分支。
+> - 遇到异常请[提交 Issue](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/issues)，附启动页完整版本号（如 `B29-V0.1.0`）、设备或模拟器版本、Android 版本、复现步骤和脱敏截图。
 
 ## ✨ 核心能力
 
-- **本地服务与存档**　可选择含首登引导的开荒档、跳过首登引导的开荒档或满级档。启动页提供存档编辑、导入与导出。
-- **战斗与养成**　尝试恢复主线、编年史、开放世界、家园与宿舍，串联任务、签到、商店、装备锻造和角色培养。
-- **两种深渊**　每期可选无尽深渊或迪拉克之海。需要换边时可在 GM 控制台重新选择，两边分别保留进度与领奖记录。
-- **历史补给**　可通过 GM 切换历史主题，联动奖池、保底和海报。部分主题沿用动态界面，无法加载时使用静态图。
-- **本地玩法选项**　可调整伤害倍率、补给与货架等。部分活动规则、奖励权重和刷新时间采用离线设定，与当年线上环境可能有差异。
+- **Python 本地服务端（2.9 协议）**：自写本地登录、Dispatch、舰桥、女武神/装备/圣痕、主线/编年史/开放世界、深渊/记忆战场、锻造、补给、活动与公告等核心业务模块（`server29/modules29/`）。
+- **构建期现场资源适配**：构建时直接从用户提供的**日服 2.9 APK 与 190 OBB**、**国服 2.9 外置资源目录**提取所需内容，结合独立补充包中的中文化数据与配套素材，生成 APK 和手机资源包。
+- **Android 启动页与内置工具**：支持存档编辑、导入和导出，可选择含首登引导的开荒档、跳过首登引导的开荒档或满级档。游戏内 GM 支持切换伤害倍率、调整补给和同类货架替换。
+- **玩法与养成**：尝试恢复主线与编年史掉落、角色碎片获取、任务与活跃、月签到与补发、装备锻造、基地与宿舍、远征与探险、开放世界委托和机甲制造等玩法。
+- **无尽深渊与迪拉克之海**：每期选择一种深渊。可通过 GM 控制台重新开放当期选择，两边分别保留进度与领奖记录。
+- **历史补给**：可通过 GM 切换历史主题，联动奖池、标题、保底头像和海报。部分主题沿用动态界面，动态资源不可用时回退到静态图。部分活动排期、奖励权重和刷新时间采用离线设定，与当年线上环境可能有差异。
+- **图形界面与命令行**：可使用 Windows 构建器或命令行生成 A32 手机版。两种方式使用同一套输入材料和签名密钥。
+- **通用底座多版本共存**：通过 [BH-LOCRENASCI-Builder](https://github.com/ClearwSea/BH-LOCRENASCI-Builder) 底座导入 `BH2019-LOCRENASCI-B29` 主包，可与 2017（V1.9）、2018（V2.4）主包在同一底座中共存、自由切换与回退，配置与密钥相互隔离。
 
 ## ⚠️ 重要说明与前提边界
 
 > [!CAUTION]
+> **素材与许可边界**
+>
+> 本仓库**不提供**原始游戏客户端和完整游戏资源包。游戏客户端、官方数据表、原生库和音视频均由外部输入提供。中文化数据、离线模板与配套补充图片（应用图标、公告头图、补给海报、舰桥轮播图等） 作为独立非开源补充资源包（`BH2019-LOCRENASCI-B29-Supplements`）在构建期按清单校验加载，不进入本仓库源码、构建主包或 CI，也不适用本项目 MIT 源码许可。
+>
 > 本项目为非官方的旧版本保存与研究项目，仅供个人学习、研究和怀旧体验。请自行准备有权使用的原始材料。原游戏及相关素材版权归各自权利人所有。请勿出售或上传游戏成品、私人存档和签名文件。
 
 > [!WARNING]
-> **仅提供 A32（armeabi-v7a）**，要求 Android 7.0 及以上，系统须能运行 32 位 ARM 应用。纯 64 位系统无法安装，当前没有 ARM64 或 x86 构建。安装前请核对设备兼容性。
+> **存档、签名密钥与参考哈希提示**
 >
-> 更新前请先从启动页导出存档。覆盖安装须使用同一签名。请妥善备份底座的 `user-data/keys/bh2019/`，不要公开密钥或口令。签名不同请先确认备份可用，直接卸载会清除应用数据。
+> - **覆盖安装前请先导出存档**：启动页更换存档会在启动游戏时生效。升级覆盖安装前请先在启动页导出当前存档并在应用外妥善保管。直接卸载或清除数据会丢失应用内存档。
+> - **保留签名密钥**：覆盖安装需要沿用相同签名密钥。构建器自动生成并复用底座 `user-data/keys/bh2019/` 下的本机签名密钥。切换主包或迁移底座时请保留原密钥文件，勿公开密钥或口令。
+> - **区分参考哈希和必需校验**：日服 APK 整包 SHA-256 不一致时会提示，仍需通过所用文件的校验。日服 190 OBB 必须与原件一致。国服原表、补充包中的中文化成品表和构建产物也会按清单核对。遇到不匹配时请检查来源与版本。
+
+> [!TIP]
+> **本地磁盘空间规划**
+>
+> 单轮完整构建请为临时文件、中间 APK 和成品额外预留 **10 GB** 可用空间。临时目录和输出目录分属不同磁盘时，建议各预留至少 **5 GB**。客户端原包、国服资源目录、补充包和底座工具包体积另计。手机端还需预留传输、安装及展开资源的空间。
 
 <a id="start"></a>
+
 ## 🚀 选择使用方式
 
-| 你的目标 | 从哪里开始 |
+| 方式 | 从哪里开始 |
 | --- | --- |
-| 第一次构建 | 按下方顺序准备底座、主包、补充包和三项原始输入 |
-| 已在使用 B19 或 B24 | 核对底座版本，导入 B29 主包，切换到「崩坏3·2019 独立版」 |
-| 阅读源码或复核构建 | 查看[源码与复核说明](docs/source.md) |
+| **Windows 图形构建器（推荐）** | 下载[最新通用底座](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/latest)和 [B29 最新发布](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/latest)中的构建主包、补充资源包。先核对发布页的底座要求。 |
+| **命令行构建** | 在仓库根目录使用底座 Python，按[源码与构建复核](docs/source.md)准备发布附件、生成复核目录并执行构建。命令和签名说明见下文。 |
+| **自行阅读、修改与扩展源码** | 浏览 `server29/modules29/`、`tools/packager29/` 与 `android-host29/`，按模块修改服务端、规则、补丁或资源处理。测试所需模板与数据见[源码与构建复核](docs/source.md)。 |
+| **与 Agent 协作开发** | 将仓库作为工作目录，提供目标和输入版本，入口见 [开发约定](AGENTS.md) 与 [B29 使用说明](docs/agent-guide.md)。 |
 
 <a id="build"></a>
+
 ## 🧱 Windows 构建器：首次使用与更新
 
-| 文件 | 来源 | 用法 |
-| --- | --- | --- |
-| `BH-LOCRENASCI-Builder-Base-Windows-x64.zip` | [总仓 V1.1.1](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/tag/v1.1.1) 或兼容新版 | 解压至短路径，如 `C:\BH3Builder`，运行 `构建器.exe` |
-| `BH2019-LOCRENASCI-B29-Builder-Main-v0.1.0.zip` | [B29 发布页](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/latest) | 保持 ZIP 原样，点击「导入构建主包」，选中 B29 并打开构建界面 |
-| `BH2019-LOCRENASCI-B29-Supplements-v0.1.0.zip` | [B29 发布页](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/latest) | 保持 ZIP 原样，在 B29 界面选择「补充包」 |
-| `SHA256SUMS.txt` | 同一发布页 | 核对两份 ZIP，避免混用同名旧文件 |
+通用底座、构建主包、补充资源与最终成品的职责分工如下：
 
-已有兼容底座无需重下。更新主包后，需要重新构建并在手机上安装新 APK。GitHub 自动生成的 Source code 压缩包不能导入底座。
+| 文件 | 来源 | 用途与更新方式 |
+| --- | --- | --- |
+| `BH-LOCRENASCI-Builder-Base-Windows-x64.zip` | [通用底座最新发布](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/latest) | 解压后运行 `构建器.exe`。已有底座须满足 B29 发布页的最低要求，V0.1.0 使用 [1.1.1](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/tag/v1.1.1) 或兼容版本。 |
+| `BH2019-LOCRENASCI-B29-Builder-Main-v0.1.0.zip` | [B29 最新发布](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/latest) | **主包**，导入底座，提供构建界面、服务端、补丁与规则。 |
+| `BH2019-LOCRENASCI-B29-Supplements-v0.1.0.zip` | [B29 最新发布](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/latest) | **补充资源**，在 B29 构建界面选择，包含中文化数据、模板与配套图片等。详见[资源与许可说明](NOTICE.md)。 |
+| `SHA256SUMS.txt` | 各自发布页 | 用对应仓库的校验表核对 ZIP。主包与补充包可使用不同版本号，已有补充包的哈希一致即可复用。 |
+| `client-resources.zip` | 本机构建后生成 | **手机资源包**，与同次生成的 APK 配套，在手机启动页选择。 |
+
+- **首次使用**：将基础包解压到 C 盘较短的路径（如 `C:\BH3Builder`，路径过深可能导致 Android 工具无法启动）→ 运行 `构建器.exe` → 点击「导入构建主包」选择 B29 主包 ZIP（无需手动覆盖程序目录）→ 选中 B29 → 点击「打开构建界面」→ 选择输入材料并构建。
+- **后续更新与回退**：保留基础包，导入新版主包。构建器会检查文件完整性和工具链兼容性；提示不匹配时，按该版 Release 更新基础包。可通过「恢复上一版」切回前一主包。签名密钥、路径设置和日志保存在 `user-data/`，主包切换保留这些数据。更新电脑上的构建器后，还需重新构建 APK 并在设备上覆盖安装。
+- **从旧版整包迁移**：先准备新基础包，保留原 `user-data/`，将其复制到新基础包根目录，核对工具和输出路径后导入主包。尤其要保留 `user-data/keys` 中的原签名密钥。
+- **区分下载文件**：只解压底座。主包和补充包保持 ZIP 原样。GitHub 自动生成的 Source code 压缩包不能作为构建主包导入。
 
 ## 📦 准备材料与生成运行
 
-| 自备材料 | 对应文件或目录 | 获取参考 |
+需要完整生成 Android 应用时，准备以下 4 项输入：
+
+| 输入项 | 说明与用途 |
+| --- | --- |
+| **1. 日服 2.9 APK** | `com.miHoYo.bh3rdJP.apk`，提供游戏包体与 32 位 ARM 原生库。 |
+| **2. 日服 190 OBB** | `main.190.com.miHoYo.bh3rdJP.obb`，提供主游戏扩展数据，使用完整原件，无需解压。 |
+| **3. 国服 2.9 资源目录** | 选择 `com.miHoYo.enterprise.NGHSoD/files`，保留 `Data/data`、`Resources`、`StreamingAsb`、`assets` 等目录层级，提供数据表、美术和媒体资源。 |
+| **4. 独立补充资源 ZIP（`BH2019-LOCRENASCI-B29-Supplements`）** | 在「B29 补充包」选择与主包配套的 ZIP，提供中文化数据、离线模板、配套图片等，详见 [NOTICE](NOTICE.md)。 |
+
+前三项请自行准备，见下方[客户端参考信息](#clients)。已有兼容的 2.9 存档 JSON 可在手机端导入，构建时无需提供。
+
+### 选择构建目标
+
+| 构建目标 | 命令行参数 | 输出目录中的 APK |
 | --- | --- | --- |
-| 日服 2.9 APK | `com.miHoYo.bh3rdJP.apk` | [外部链接·谨慎使用](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29) |
-| 日服 190 OBB | `main.190.com.miHoYo.bh3rdJP.obb`，使用完整原件 | [外部链接·谨慎使用](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29) |
-| 国服 2.9 外置资源 | `com.miHoYo.enterprise.NGHSoD/files`，保留 `Data/data`、`Resources`、`StreamingAsb` 和 `assets` 的目录结构 | [外部链接·谨慎使用](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29) |
+| A32 手机（`armeabi-v7a`） | 固定目标，无需指定架构 | `BH2019-LOCRENASCI-B29-v0.1.0-A32.apk` |
 
-> 「获取参考」暂时指向本仓库首页。本项目不提供以上三项原始材料，请自行准备并核对来源。
+当前仅提供 **A32**，没有 ARM64 或 x86 构建。选好四项输入和「输出目录」后点击「开始构建」。路径过长时可直接粘贴到输入框。完成后点击「打开输出目录」，若无法打开，可点击「复制输出路径」后粘贴到资源管理器。
 
-1. 在 B29 界面填入上述三项、补充包和输出目录。临时目录和输出目录同盘建议预留 10 GB，分盘各预留 5 GB。路径较长时可直接粘贴。
-2. 点击「开始构建」。完成后打开 `B29-v0.1.0-A32`，将 **APK 与 `client-resources.zip`** 一起复制到手机。`receipt.json` 供核对成品使用。
-3. 安装 APK，在启动页选择 `client-resources.zip`，创建或选择本地存档，再点「开始游戏」。首次导入需额外解包空间。OBB 随资源自动落地，无需手动复制或另行解压。
-4. 按手机提示完成首次启动。再次进入时，若资源核验通过，可以直接启动。
+`B29-v0.1.0-A32/` 下同时生成 `client-resources.zip`（含主游戏 OBB 与配套资源）和 `receipt.json`（构建回执，含签名证书信息与文件摘要）。请保留回执以便复核。
+
+命令行构建时，在仓库根目录打开 PowerShell。`$base` 指向底座根目录，`$main` 指向主包 ZIP，`$jp`、`$obb`、`$cn`、`$sup` 依次指向上述四项输入，`$out` 指向新的空输出目录。
+
+```powershell
+$py = Join-Path $base 'tools/python/python.exe'
+& $py -B tools/release29/materialize.py $main $sup build/review
+& $py -B -s build/review/app/build29.py --base $base --apk $jp --obb $obb --cn $cn --sup $sup --out $out
+```
+
+第一步核对发布附件与仓库源码，生成 `build/review` 复核目录。第二步使用底座的 `user-data/keys/bh2019/` 签名。仅克隆源码无法生成游戏，详见[源码与构建复核](docs/source.md)。
+
+### 安装与首次启动
+
+1. 手机需运行 **Android 7.0 及以上**，并支持 **32 位 ARM** 应用。纯 64 位系统无法直接安装。把 APK 和同次生成的 `client-resources.zip` 传到设备。
+2. 安装 APK，打开「崩坏3·2019 独立版」，核对启动页版本号 `B29-V0.1.0`。系统若拒绝安装，请先检查架构和旧包签名，勿直接卸载或清除数据。
+3. 首次使用时在启动页导入 `client-resources.zip`，无需解压或单独复制 OBB。等待资源导入完成。
+4. 通过「存档编辑」新建开荒档或满级档，也可导入已有的兼容存档。确认当前存档后开始游戏，若出现《用户协议》，请自行阅读并选择。
+5. 如遇资源导入异常、路径过长或签到显示问题，请先查阅[已知限制与排查](docs/KNOWN_ISSUES.md)。
 
 <a id="source"></a>
+
 ## 📚 详细参考、源码导航与实测列表
 
-| 入口 | 内容 |
-| --- | --- |
-| [本地服务端](server29/) | 登录、存档、玩法模块与测试 |
-| [Android 宿主](android-host29/) | 启动页、资源导入、编辑器和内置服务 |
-| [B29 构建程序](tools/release29/) | 构建界面、组装、签名与校验 |
-| [已知限制与排查](docs/KNOWN_ISSUES.md) | 设备、存储、签名、资源和实测范围 |
+<details>
+<summary>🧭 源码目录导航（点击展开）</summary>
 
-Android ARMv7 真机分轮验证过首次导入、开荒与满级档、舰桥、签到、补给切换和同签覆盖。部分战斗与养成链路采用抽样验证，未覆盖全部机型及所有关卡。
+| 位置 | 内容 |
+| --- | --- |
+| [`server29/server29.py`](server29/server29.py) | 本地服务入口，同目录的 `handshake29.py`、`frame29.py`、`game29.py` 与 `save29.py` 负责握手、协议帧、业务调度和存档 |
+| [`server29/modules29/`](server29/modules29/) | 2.9 本地服务端各业务模块（登录、舰桥、战斗、补给、锻造、公告、GM 等） |
+| [`android-host29/app/src/main/`](android-host29/app/src/main/) | Android 启动控制台、资源导入、Chaquopy 承载层与本地服务宿主 |
+| [`tools/packager29/`](tools/packager29/) | 客户端兼容补丁、素材处理和 APK 组装工具 |
+| [`tools/release29/app/launch_gui.py`](tools/release29/app/launch_gui.py) | 图形构建器启动入口 |
+| [`tools/release29/app/build29.py`](tools/release29/app/build29.py) | 命令行入口、输入校验、构建编排、签名和回执 |
+| [`tools/release29/materialize.py`](tools/release29/materialize.py) | 核对主包、补充包与仓库源码，生成复核目录 |
+| [`server29/tests/`](server29/tests/) | 服务端业务、养成和玩法回归测试 |
+| [`tools/release29/test_release29.py`](tools/release29/test_release29.py) | 发布包与构建流程测试，所需输入见[源码与构建复核](docs/source.md) |
+
+</details>
+
+<details>
+<summary>📱 已实测设备列表（点击展开）</summary>
+
+以下为实测环境，版本号仅用于复现。历轮真机验收累计覆盖全新安装、资源导入、开荒档与满级档、同签覆盖安装、原存档登录、公告、签到、补给和双深渊。发布前最简真机回归验证到原档进入舰桥，最后一次发布整理在电脑端复核了构建产物。测试未覆盖所有玩法和设备。
+
+| 环境 | 系统 | 构建目标 |
+| --- | --- | --- |
+| OPPO PDRM00（Snapdragon 865，8 GB） | Android 12 | A32 手机 |
+
+</details>
+
+<a id="clients"></a>
+
+<details>
+<summary>🔎 客户端参考信息（第三方信息，点击展开）</summary>
+
+本仓库不提供原始游戏客户端和完整游戏资源包。第三方公开信息仅供参考；内容、版本及可用性由原发布者提供，本项目不作保证。 **以下三个链接暂时均指向本仓库首页，仅作占位。**
+
+| 参考内容 | 第三方信息 |
+| --- | --- |
+| 日服 Android 2.9（APK） | [外部链接·谨慎使用](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29) |
+| 日服 Android 2.9（190 OBB） | [外部链接·谨慎使用](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29) |
+| 国服 Android 2.9 外置资源目录（files） | [外部链接·谨慎使用](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29) |
+
+</details>
 
 ## 🔗 关联项目
 
-- [BH-LOCRENASCI-Builder](https://github.com/ClearwSea/BH-LOCRENASCI-Builder) · 通用打包器与 Agent 指南
-- [BH2017-LOCRENASCI-B19](https://github.com/ClearwSea/BH2017-LOCRENASCI-B19) · 2017 国服 V1.9
-- [BH2018-LOCRENASCI-B24](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24) · 2018 东南亚服 V2.4
+- **[BH-LOCRENASCI-Builder](https://github.com/ClearwSea/BH-LOCRENASCI-Builder)**：通用 Windows 离线打包器底座，支持 2017、2018 与 2019 构建主包共存、导入与切换。
+- **[BH2017-LOCRENASCI-B19](https://github.com/ClearwSea/BH2017-LOCRENASCI-B19)**：面向 Android V1.9（2017）客户端的离线本地化恢复项目。
+- **[BH2018-LOCRENASCI-B24](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24)**：面向东南亚服 Android V2.4（2018）客户端的离线本地化恢复项目。
 
 ## ❤️ 许可与致谢
 
-项目自有源码采用 [MIT 许可证](LICENSE)。游戏资源、补充包、第三方组件和预编译内容的边界见 [NOTICE](NOTICE.md)。
+本项目自有源码采用 [MIT 许可证](LICENSE)，版权署名为 **ClearwSea**。第三方依赖及外部素材边界说明见 [NOTICE](NOTICE.md)。
 
-感谢参与开发、研究、测试与反馈的各位舰长，特别鸣谢 **@Hssssssssi**、**@你为什么不笑**，以及 ChatGPT、DeepSeek、Claude、Gemini 在开发与文档工作中的帮助。
+感谢参与开发、研究、测试和反馈的开发者，鸣谢 **@Hssssssssi**、**@你为什么不笑**，以及 ChatGPT、DeepSeek、Claude、Gemini 在代码编写、分析与文档工作中的帮助。
