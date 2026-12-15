@@ -19,10 +19,7 @@
     <a href="#start">🚀 Quick Start</a> ·
     <a href="#build">🛠️ Build Instructions</a> ·
     <a href="#source">📖 Documentation and Source</a> ·
-    <a href="#build">🛠️ Build Instructions</a> ·
-    <a href="#source">📖 Documentation and Source</a> ·
     <a href="https://github.com/ClearwSea/BH-LOCRENASCI-Builder/blob/main/docs/agent-guide.en.md">🤖 Agent Guide</a> ·
-    <a href="https://github.com/ClearwSea/BH2019-LOCRENASCI-B29">⭐ Star this repository</a> ·
     <a href="https://github.com/ClearwSea/BH2019-LOCRENASCI-B29">⭐ Star this repository</a>
   </p>
 
