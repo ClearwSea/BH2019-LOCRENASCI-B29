@@ -100,11 +100,13 @@
 
 ## 📦 准备材料与生成运行
 
-| 自备材料 | 对应文件或目录 |
-| --- | --- |
-| 日服 2.9 APK | `com.miHoYo.bh3rdJP.apk` |
-| 日服 190 OBB | `main.190.com.miHoYo.bh3rdJP.obb`，使用完整原件 |
-| 国服 2.9 外置资源 | `com.miHoYo.enterprise.NGHSoD/files`，保留 `Data/data`、`Resources`、`StreamingAsb` 和 `assets` 的目录结构 |
+| 自备材料 | 对应文件或目录 | 获取参考 |
+| --- | --- | --- |
+| 日服 2.9 APK | `com.miHoYo.bh3rdJP.apk` | [外部链接·谨慎使用](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29) |
+| 日服 190 OBB | `main.190.com.miHoYo.bh3rdJP.obb`，使用完整原件 | [外部链接·谨慎使用](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29) |
+| 国服 2.9 外置资源 | `com.miHoYo.enterprise.NGHSoD/files`，保留 `Data/data`、`Resources`、`StreamingAsb` 和 `assets` 的目录结构 | [外部链接·谨慎使用](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29) |
+
+> 「获取参考」暂时指向本仓库首页。本项目不提供以上三项原始材料，请自行准备并核对来源。
 
 1. 在 B29 界面填入上述三项、补充包和输出目录。临时目录和输出目录同盘建议预留 10 GB，分盘各预留 5 GB。路径较长时可直接粘贴。
 2. 点击「开始构建」。完成后打开 `B29-v0.1.0-A32`，将 **APK 与 `client-resources.zip`** 一起复制到手机。`receipt.json` 供核对成品使用。

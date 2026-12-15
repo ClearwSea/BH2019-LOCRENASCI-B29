@@ -57,12 +57,14 @@ B29 runs the Japanese Android V2.9 client with Chinese resources and a Python se
 2. Get both ZIPs and `SHA256SUMS.txt` from the [B29 release](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/latest). Verify the hashes. Import `BH2019-LOCRENASCI-B29-Builder-Main-v0.1.0.zip` into the base, select B29 and open its build window. Keep both ZIPs compressed.
 3. Provide the four inputs below and an output directory. Allow 10 GB free if output and temporary files share a drive, or 5 GB on each drive.
 
-| Input | What to select |
-| --- | --- |
-| Japanese Android 2.9 APK | `com.miHoYo.bh3rdJP.apk` |
-| Original Japanese expansion | `main.190.com.miHoYo.bh3rdJP.obb` |
-| Chinese 2.9 external data | `com.miHoYo.enterprise.NGHSoD/files` containing `Data/data`, `Resources`, `StreamingAsb` and `assets` |
-| Supplements | `BH2019-LOCRENASCI-B29-Supplements-v0.1.0.zip` |
+| Input | What to select | Source reference |
+| --- | --- | --- |
+| Japanese Android 2.9 APK | `com.miHoYo.bh3rdJP.apk` | [External link · Use caution](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29) |
+| Original Japanese expansion | `main.190.com.miHoYo.bh3rdJP.obb` | [External link · Use caution](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29) |
+| Chinese 2.9 external data | `com.miHoYo.enterprise.NGHSoD/files` containing `Data/data`, `Resources`, `StreamingAsb` and `assets` | [External link · Use caution](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29) |
+| Supplements | `BH2019-LOCRENASCI-B29-Supplements-v0.1.0.zip` | [B29 release](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/latest) |
+
+> The three external links currently point to the repository home page as placeholders. This project does not distribute the original client or game resources. Please obtain them independently and verify their source.
 
 4. Click `开始构建`. Copy the APK and `client-resources.zip` from `B29-v0.1.0-A32` to the phone together. Retain `receipt.json` for verification.
 5. Install the APK, choose `client-resources.zip` in the launcher, create or select a save and start the game. Import installs the OBB automatically. Leave room for extraction.
