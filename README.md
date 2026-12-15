@@ -51,7 +51,7 @@
 
 ## BH2019-LOCRENASCI-B29 是什么
 
-**BH2019-LOCRENASCI-B29**（崩坏3·2019 独立版）面向《崩坏3》2019 年日服 Android 2.9 客户端。你可以在 Windows 上构建手机用的 **A32** 版（`armeabi-v7a`）。游戏和内置 Python 本地服务都在 Android 设备上运行。
+**BH2019-LOCRENASCI-B29**面向《崩坏3》2019 年日服 Android 2.9 客户端。你可以在 Windows 上构建手机用的 **A32** 版（`armeabi-v7a`）。游戏和内置 Python 本地服务都在 Android 设备上运行。
 
 本项目采用 **总仓底座 + 版本构建主包** 分离架构：通用 Windows 离线打包器底座位于 [BH-LOCRENASCI-Builder](https://github.com/ClearwSea/BH-LOCRENASCI-Builder)，本仓库提供 2019（V2.9）版本的构建主包与全部自有源码，可从 [Releases](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/latest) 下载主包 ZIP 后直接导入底座使用。版本变更见 [更新日志](CHANGELOG.md)。
 
