@@ -221,4 +221,4 @@ $py = Join-Path $base 'tools/python/python.exe'
 
 本项目自有源码采用 [MIT 许可证](LICENSE)，版权署名为 **ClearwSea**。第三方依赖及外部素材边界说明见 [NOTICE](NOTICE.md)。
 
-感谢参与开发、研究、测试和反馈的开发者，鸣谢 **@Hssssssssi**、**@你为什么不笑**，以及 ChatGPT、DeepSeek、Claude、Gemini 在代码编写、分析与文档工作中的帮助。
+感谢参与开发、研究、测试和反馈的开发者，鸣谢 **@Hssssssssi**、**@你为什么不笑**、**@chen笪**，以及 ChatGPT、DeepSeek、Claude、Gemini 在代码编写、分析与文档工作中的帮助。
