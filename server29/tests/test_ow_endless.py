@@ -217,7 +217,7 @@ class TestDiracSea(unittest.TestCase):
 
         # Trigger trap, finish invasion, player war info, top group
         self.assertEqual(router.COMMANDS[1260](save, game29.field(1, 1) + game29.field(2, 150021), game29, None)[2], 0)
-        self.assertEqual(router.COMMANDS[1262](save, game29.field(1, 1) + game29.field(2, 1), game29, None)[2], 0)
+        self.assertEqual(router.COMMANDS[1262](save, game29.field(1, 1) + game29.field(2, 1), game29, None)[2], 4)
         self.assertEqual(router.COMMANDS[1275](save, game29.field(1, 10001), game29, None)[2], 0)
         cmd, tpay, rc = router.COMMANDS[1278](save, b'', game29, None)
         self.assertEqual((cmd, rc), (1279, 0))

@@ -304,10 +304,7 @@ class EditorAPI:
             if meta and saved and saved.get('progress',0)>=meta['maxProgress'] and meta['maxProgress']>0:
                 if chapter['chapterId'] not in done:
                     chapters.append(chapter['chapterId']); done.add(chapter['chapterId'])
-        # Completing the first stage also marks the observed opening CG.
-        first=stages.get(10101); meta=self.stage_rows.get(10101)
-        if first and meta and first.get('progress',0)>=meta['maxProgress'] and meta['maxProgress']>0:
-            if 41001 not in state['finished_guides']: state['finished_guides'].append(41001)
+        # Stage unlocks do not report movie playback. 41001 is the version PV.
 
     def _publish(self, state, expected=None):
         with self.save.lock:

@@ -17,8 +17,52 @@ def main_catalog() -> dict:
     """Lazily load the full 2.9 Main Story catalog (628 stages, 11 chapters, 147 act challenges)."""
     global _MAIN_CATALOG
     if _MAIN_CATALOG is None:
-        _MAIN_CATALOG = json.loads(_CATALOG_PATH.read_text(encoding="utf8"))
+        catalog = json.loads(_CATALOG_PATH.read_text(encoding="utf8"))
+        # Legacy normal acts have only two and four stages. Match the APK
+        # thresholds, keeping reward IDs and claim indices stable.
+        for key, limits in (("205:1", (3, 4, 6)), ("206:1", (6, 9, 12))):
+            tiers = catalog["act_challenges"][key]["tiers"]
+            if [t["num"] for t in tiers] != [9, 13, 18]:
+                raise ValueError(f"Unexpected B29 act thresholds {key}")
+            for tier, limit in zip(tiers, limits):
+                tier["num"] = limit
+        _MAIN_CATALOG = catalog
     return _MAIN_CATALOG
+
+
+def normalize_main_completion(state):
+    """Repair old main-story clears without awarding drops or changing medals."""
+    stages = main_catalog()["stages"]
+    for saved in state.get("stages", ()):
+        meta = stages.get(str(saved.get("id")))
+        if not meta:
+            continue
+        progress = saved.get("progress", 0)
+        if type(progress) is not int or not 0 <= progress <= meta["maxProgress"]:
+            continue
+        complete = progress == meta["maxProgress"] and progress > 0
+        if complete or "is_done" in saved:
+            saved["is_done"] = complete
+
+
+def chapter_one_floor(state, winning=0):
+    """Offline first-clear XP floor. Keep tutorial 1-1..3 and all native gates."""
+    from modules29.resource_recovery import PLAYER_LEVELS, grant_captain_exp
+    main = state["main"]
+    if main["level"] >= 7:
+        return 0
+    cleared = {r["id"] for r in state.get("stages", ()) if r.get("is_done") and r.get("progress") == 1}
+    cleared.add(winning)
+    count = next((i for i in range(15) if 10101+i not in cleared), 15)
+    if count <= max(3, state.get("chapter_one_floor", 0)):
+        return 0
+    state["chapter_one_floor"] = count
+    def total(level):
+        return sum(PLAYER_LEVELS[i]["exp"] for i in range(1, level))
+    # Interpolate between the original three wins and the chapter two gate.
+    target = 18 + (total(7) - 18) * (count - 3) // 12
+    gap = target - total(main["level"]) - main.get("exp", 0)
+    return grant_captain_exp(main, gap, earned=True) if gap > 0 else 0
 
 
 def limited_story(stage_id):
@@ -253,21 +297,15 @@ def _add_exp(target: dict, amount: int, table: list[dict], limit: int) -> None:
 
 
 def completed_chapters(state: dict) -> list[int]:
-    """Compute completed Main Story chapters (all normal stages cleared)."""
+    """Use ChapterData endpoints like the editor, excluding obsolete maps and side paths."""
     cat = main_catalog()
     by_id = {int(r["id"]): r for r in state.get("stages", ())}
     done = set(int(ch) for ch in state.get("finished_chapter_list", ()))
-    by_ch = {}
-    for s in cat["stages"].values():
-        if s["difficulty"] != 1:
-            continue
-        ch = s["chapterId"]
-        row = by_id.get(s["levelId"])
-        ok = bool(row and int(row.get("progress", 0)) >= int(s["maxProgress"]))
-        by_ch[ch] = by_ch.get(ch, True) and ok
-    for ch, ok in by_ch.items():
-        if ok:
-            done.add(ch)
+    for chapter in cat["chapters"]:
+        sid = chapter["chapterMaxLevelID"]
+        meta = cat["stages"][str(sid)]
+        if by_id.get(sid, {}).get("progress", 0) == meta["maxProgress"]:
+            done.add(chapter["chapterId"])
     return sorted(done)
 
 
@@ -509,6 +547,8 @@ def end(save, body, c, catalog):
             from modules29.resource_recovery import grant_captain_exp
             try:
                 player_exp = grant_captain_exp(state["main"], player_exp, earned=True)
+                if 10104 <= active["stage_id"] <= 10115 and not stage.get("progress"):
+                    player_exp += chapter_one_floor(state, active["stage_id"])
             except ValueError:
                 save.reload()
                 return 46, c.field(1, 2), 2
@@ -531,6 +571,8 @@ def end(save, body, c, catalog):
                 return 46, c.field(1, 2), 2
 
             stage["progress"] = int(row.get("maxProgress", 1))
+            if main_story:
+                stage["is_done"] = True
             if int(row.get("enterTimes", 99)) < 99:
                 if limited_story(active["stage_id"]):
                     rollover_attempts(state, entering=True)
@@ -575,6 +617,53 @@ def end(save, body, c, catalog):
         runtime["active"] = None
         save.commit()
         return 46, reply, 0
+
+
+# JP StageReviveCostData.Type1 indexed by StageData_Main.reviveCostType.
+_REVIVE_COST = {
+    1: (30, 30, 60, 60, 120, 120, 240, 240, 600, 600, 1080, 1080),
+    9: (1, 1),
+    10: (0, 30, 30, 60, 60, 120, 120, 240, 240, 600, 600, 1080),
+}
+
+
+def revive_rule(sid):
+    if sid in (10510, 10706, 10802):
+        return 1, 0
+    if sid in (10704, 10707):
+        return 9, 2
+    return (10 if 10101 <= sid <= 10131 or 10201 <= sid <= 10232 else 1), 65535
+
+
+def revive(save, body, c, catalog):
+    """106 AvatarReviveReq -> 107. Only an active main-story battle can spend."""
+    def reply(rc, count=0):
+        return 107, c.field(1, rc) + c.field(2, count), rc
+
+    if body not in (b'', c.field(1, 0), c.field(1, 1)):
+        return reply(1)
+    with save.lock:
+        state = save.reload()
+        active = state.get('stage_runtime', {}).get('active')
+        if not active or str(active['stage_id']) not in main_catalog()['stages']:
+            return reply(4)
+        count = active.get('revive_times', 0)
+        if type(count) is not int or count < 0:
+            return reply(1)
+        if body == c.field(1, 1):
+            return reply(0 if count else 1, count)
+        kind, limit = revive_rule(active['stage_id'])
+        costs = _REVIVE_COST[kind]
+        if count >= limit:
+            return reply(3, count)
+        # Offline rule beyond the twelve published tiers: hold the last price.
+        cost = costs[min(count, len(costs) - 1)]
+        if state['main'].get('hcoin', 0) < cost:
+            return reply(2, count)
+        state['main']['hcoin'] = state['main'].get('hcoin', 0) - cost
+        active['revive_times'] = count + 1
+        save.commit()
+        return reply(0, count + 1)
 
 
 def reset_enter_times(save, body, c, catalog):

@@ -6,7 +6,10 @@ from contextlib import ExitStack
 from render import render
 
 APP = Path(__file__).resolve().parent
-APK='BH2019-LOCRENASCI-B29-v0.1.0-A32.apk'
+VERSION='0.2.0'
+OUTPUT=f'B29-v{VERSION}'
+APK=f'BH2019-LOCRENASCI-B29-v{VERSION}-A32.apk'
+X86=APK.replace('-A32.apk','-X86.apk')
 MEDIA='client-resources.zip'
 def require(condition, msg):
     if not condition:
@@ -133,7 +136,19 @@ def assemble(args,tmp,plan,log):
             route=x['route']
             if n in nested:return nested.pop(n)
             if route in ('JP.copy','JP.rename'):return jp.read(x.get('source',n))
-            if route.startswith('SUP.') or route=='MIX.table':return extra(uses['apk/'+n])
+            if route=='MIX.table':
+                import UnityPy, story_cg29
+                raw=check(extra(uses['apk/'+n]),x['input_sha256'],n)
+                sf,=UnityPy.load(raw).files.values()
+                if n.endswith('-excel.assets'):
+                    story_cg29.patch_login(sf)
+                    story_cg29.patch_act_thresholds(sf)
+                elif n.endswith('-setting.assets'):
+                    story_cg29.patch_opening(sf)
+                    story_cg29.patch_auto_levels(sf)
+                else:raise ValueError('未知数据表 '+n)
+                return sf.save()
+            if route.startswith('SUP.'):return extra(uses['apk/'+n])
             if route in ('BUILD.host','BUILD.index'):return host.read(n)
             if route in ('MIX.manager','PATCH.jp'):
                 raw=check(jp.read(n),x['source_sha256'],n)
@@ -151,7 +166,8 @@ def assemble(args,tmp,plan,log):
                 if x['route']!='BUILD.signature':
                     write(z,plan,'apk',name,member(name,x))
 
-def sign(base,tmp):
+def sign(base,tmp,filename=None):
+    filename=filename or APK
     tools=base/'tools/android'
     bin_dir=tools/'sdk/build-tools/35.0.0'
     jdk=next((tools/'jdk').glob('jdk-17*/bin'))
@@ -181,9 +197,9 @@ def sign(base,tmp):
              '-dname','CN=B29 Local','-storepass:env','B29_KEY_PASS')
     cmd=[jdk/'java.exe','-jar',bin_dir/'lib/apksigner.jar']
     call(*cmd,'sign','--ks',store,'--ks-pass','env:B29_KEY_PASS','--v4-signing-enabled','false',
-         '--out',APK,'aligned.apk')
-    call(bin_dir/'zipalign.exe','-c','-p','4',APK)
-    cert=call(*cmd,'verify','--verbose','--print-certs',APK)
+         '--out',filename,'aligned.apk')
+    call(bin_dir/'zipalign.exe','-c','-p','4',filename)
+    cert=call(*cmd,'verify','--verbose','--print-certs',filename)
     fingerprint=next(line.split(': ',1)[1] for line in cert.splitlines() if 'certificate SHA-256 digest:' in line)
     pin=keys/'certificate.txt'
     if pin.exists():require(pin.read_text('ascii')==fingerprint,'签名证书发生变化')
@@ -198,12 +214,12 @@ def extended(path):
     return Path('\\\\?\\UNC\\'+value[2:] if value.startswith('\\\\') else '\\\\?\\'+value)
 
 def check_space(plan,tmp,out):
-    # B29 A32 signed APK is ~238 MiB. Raw, aligned and signed copies coexist.
+    # B29 A32 signed APK is ~238 MiB. Both architectures need raw, aligned and signed copies.
     mib=1024**2
     apk=256*mib
     media=sum(x['size'] for x in plan['media'].values())+mib
-    scratch=media+3*apk+64*mib
-    output=media+apk+64*mib
+    scratch=media+6*apk+256*mib
+    output=media+2*apk+64*mib
     def volume(path):
         # Resolve junctions and use the same extended form for both paths.
         return extended(path.resolve()).anchor.casefold()
@@ -239,24 +255,36 @@ def _build(args,log):
     m=json.loads((base/'base-manifest.json').read_bytes())
     require(m['toolchain_id']=='windows-x64-04e721f03ff74b74' and m['host_api']==1,'需要 1.1.1 兼容工具链')
     args.out.mkdir(parents=True,exist_ok=True)
-    final=args.out/'B29-v0.1.0-A32'
+    require(plan.get('version')==VERSION and 'x86' in plan,'请使用配套的 B29 双架构主包')
+    require(filehash(APP/'x86-host.zip')==plan['x86_host'],'X86 宿主组件损坏')
+    final=args.out/OUTPUT
     require(not final.exists(),'输出版本目录已存在，请选择新目录')
     with tempfile.TemporaryDirectory(prefix='B29-') as td:
         tmp=Path(td)
         check_space(plan,tmp,args.out)
         assemble(args,tmp,plan,log)
-        log('4/5  对齐、签名与证书校验')
-        cert=sign(base,tmp)
+        log('4/5  正在生成 X86 安装包并校验双端签名')
+        import x86_stage
+        xdir=tmp/'x86'
+        xdir.mkdir()
+        with ZipFile(tmp/'raw.apk') as arm, ZipFile(args.apk) as jp, ZipFile(APP/'x86-host.zip') as host:
+            staged=x86_stage.stage(arm,jp,host,xdir,base)
+        require(staged==plan['x86'],'X86 组件校验失败，请检查日服 APK 及工具链')
         expected={n:x['sha256'] for n,x in plan['apk'].items() if x['route']!='BUILD.signature'}
-        with ZipFile(tmp/APK) as z:
-            actual={i.filename:sha(z.read(i)) for i in unique(z).infolist() if not i.filename.startswith('META-INF/')}
-            require(actual==expected,'签名后 APK 内容发生变化')
+        cert=sign(base,tmp,APK)
+        require(sign(base,xdir,X86)==cert,'两个安装包的签名不一致')
+        (xdir/X86).rename(tmp/X86)
+        for name,ledger in ((APK,expected),(X86,staged)):
+            with ZipFile(tmp/name) as z:
+                actual={i.filename:sha(z.read(i)) for i in unique(z).infolist() if not i.filename.startswith('META-INF/')}
+                require(actual==ledger,'签名后 APK 内容发生变化 '+name)
         log('5/5  正在核对输出文件')
         with tempfile.TemporaryDirectory(dir=args.out,prefix='b29-stage-') as stage:
             dest=Path(stage)/'result'
             dest.mkdir()
-            report=dict(abi='armeabi-v7a',certificate=cert,verified=len(actual),files={})
-            for name in [APK,MEDIA]:
+            report=dict(version=VERSION,abis=['armeabi-v7a','x86'],certificate=cert,
+                        verified={APK:len(expected),X86:len(staged)},files={})
+            for name in [APK,X86,MEDIA]:
                 shutil.copyfile(tmp/name,dest/name)
                 report['files'][name]=filehash(tmp/name)
                 require(filehash(dest/name)==report['files'][name],'复制后摘要不一致')

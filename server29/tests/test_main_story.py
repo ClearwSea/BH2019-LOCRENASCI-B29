@@ -94,6 +94,7 @@ class MainStoryTests(unittest.TestCase):
                     st42 = s.decode(bytes.fromhex(pushed[3]["body_hex"]))
                     st_10102 = [s.decode(x) for x in st42.get(2, []) if s.decode(x).get(1) == [10102]]
                     self.assertEqual(st_10102[0].get(5), [0, 1, 2])
+                    self.assertEqual(st_10102[0][16], [1])
 
                     # 3. Pure Trial-Avatar story stages across Ch.8 (10801), Ch.9 (10901), Ch.11 (11101)
                     for sid, tid in ((10801, 1201), (10901, 1315), (11101, 1398)):

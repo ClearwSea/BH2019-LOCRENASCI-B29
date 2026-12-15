@@ -22,15 +22,13 @@ class Context:
 
 class AssetHttpTests(unittest.TestCase):
     def test_offline_defaults_without_cache(self):
-        import importlib
-        try:
-            with patch.dict(os.environ, {}, clear=True):
-                importlib.reload(handshake29)
-                self.assertEqual(handshake29.ASSET_ROOT,
-                                 Path(handshake29.__file__).resolve().parent / 'Resources/event/gachapic')
-                self.assertFalse(handshake29.dynamic_assets_enabled())
-        finally:
-            importlib.reload(handshake29)
+        import runpy
+        # Reloading in place invalidates the GMHTTP class already imported by game29.
+        with patch.dict(os.environ, {}, clear=True):
+            isolated = runpy.run_path(handshake29.__file__)
+            self.assertEqual(isolated['ASSET_ROOT'],
+                             Path(handshake29.__file__).resolve().parent / 'Resources/event/gachapic')
+            self.assertFalse(isolated['dynamic_assets_enabled']())
 
     def test_optional_version_routes(self):
         with tempfile.TemporaryDirectory() as temp:

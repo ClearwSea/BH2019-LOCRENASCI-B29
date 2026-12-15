@@ -7,7 +7,8 @@ from pathlib import Path
 from random import Random
 import time
 
-from modules29 import endless as old_endless
+from modules29 import endless as old_endless, abyss_rivals as rivals
+from modules29 import sea_sim, sea_war
 
 _FIXTURES = Path(__file__).resolve().parent.parent / 'fixtures'
 CATALOG = json.loads((_FIXTURES / 'ow_endless_catalog.json').read_text(encoding='utf8'))
@@ -201,6 +202,7 @@ def _ensure_runtime(state: dict, now: int | None = None):
     default_group = _default_group_for_level(level)
     if default_group is None:
         return None, None, now
+    now = rivals.effective_time(state.get('ow_endless_runtime', {}), now)
     begin, end = old_endless._period_window(now)
     rt = state.setdefault('ow_endless_runtime', {})
     if rt.get('begin') != begin or rt.get('end') != end:
@@ -208,25 +210,24 @@ def _ensure_runtime(state: dict, now: int | None = None):
             prev_group = GROUPS_BY_LEVEL.get(int(rt.get('group', 0)))
             if prev_group is None:
                 raise ValueError('invalid saved ow_endless group for previous reward')
-            rt['last_reward'] = {
-                'begin_time': int(rt['begin']),
-                'group_level': int(prev_group['groupLevel']),
-                'rank': 1,
-                'progress_or_score': int(rt.get('max_score', 0)),
-                'reward_type': 1,
-                'reward_id': int(prev_group.get('promoteRewardID') or prev_group.get('normalRewardID', 0)),
-                'cur_group_level': int(prev_group['groupLevel']),
-            }
+            prev_gl = old_endless.settle_season(
+                state, rt, prev_group, GROUPS_BY_LEVEL, default_group, 2, _ow_opponents)
         else:
-            # An empty period has no settlement. Never report an older season again.
             rt.pop('last_reward', None)
-        prev_gl = int(rt.get('group', default_group['groupLevel']))
+            prev_gl = int(rt.get('group', default_group['groupLevel']))
         prev_group = GROUPS_BY_LEVEL.get(prev_gl)
         if prev_group is None or prev_group['playerGroup'] != default_group['playerGroup']:
             prev_gl = int(default_group['groupLevel'])
         group = GROUPS_BY_LEVEL[prev_gl]
         bc = _default_battle_config(group, begin)
         rt.pop('stage_map', None)
+        rt.pop('sea_area', None)
+        rt.pop('sea_win', None)
+        for key in ('sea_seq', 'sea_seconds', 'sea_supply', 'sea_next', 'sea_turn'):
+            rt.pop(key, None)
+        rt.pop('sea_bots', None)
+        rt.pop('sea_key', None)
+        rt['legacy_pace'] = False
         rt['begin'] = begin
         rt['end'] = end
         rt['group'] = prev_gl
@@ -245,7 +246,7 @@ def _ensure_runtime(state: dict, now: int | None = None):
         rt['scene_gear_by_battle'] = {}
         rt['invasions'] = []
         rt['war_info_list'] = []
-        rt['next_unique_id'] = 1
+        rt.setdefault('next_unique_id', 1)
         rt['is_just_join'] = 1
         rt['active_battle'] = None
         rt['items'] = dict(_STARTER_ITEMS)
@@ -260,7 +261,7 @@ def _ensure_runtime(state: dict, now: int | None = None):
                 'invasions', 'war_info_list', 'active_battle')
     if (group['playerGroup'] != default_group['playerGroup']
             and not any(rt.get(k) for k in activity)
-            and rt.get('items', _STARTER_ITEMS) == _STARTER_ITEMS):
+            and rt.get('items', _STARTER_ITEMS) in (_STARTER_ITEMS, {**_STARTER_ITEMS, '150010': 1})):
         group = default_group
     rt['group'] = int(group['groupLevel'])
     # Ensure battle_config_id matches group's AreaScoreConfigID
@@ -271,40 +272,39 @@ def _ensure_runtime(state: dict, now: int | None = None):
         rt['battle_config_id'] = int(cur_bc['battleConfigID'])
     if not rt.get('avatar_list'):
         rt['avatar_list'] = _default_avatars_from_state(state)
+    rt.setdefault('legacy_pace', True)
+    rt['world_time'] = now
+    table = AREA_SCORE_CONFIGS[cur_bc['areaScoreConfigID']]
+    sea_war.supply(rt, table['bossGroups'])
+    sea_war.settle(rt, state['uid'], rt, now)
     return rt, group, now
 
 
 def _ow_opponents(uid: int, rt: dict, group: dict, now: int):
-    begin, end = int(rt['begin']), int(rt['end'])
-    group_id = int(group['groupLevel'])
-    bc = BATTLE_CONFIGS_BY_ID.get(int(rt['battle_config_id'])) or _default_battle_config(group, begin)
-    max_score = _max_bracket_score(bc, group)
-    infinite = int(group.get('groupHardLevel', 0)) == 7
-    names = Random(_seed(uid, begin, group_id, 'ow_names')).sample(_bot_names(), 19)
-    if infinite:
+    group_id = group['groupLevel']
+    bc = BATTLE_CONFIGS_BY_ID.get(rt.get('battle_config_id'))
+    if group_id != rt['group'] or not bc or bc['areaScoreConfigID'] != 1000 + group['groupHardLevel']:
+        bc = _default_battle_config(group, rt['begin'])
+        rt = dict(rt, group=group_id, battle_config_id=bc['battleConfigID'])
+    names = Random(_seed(uid, rt['begin'], group_id, 'ow_names')).sample(_bot_names(), 19)
+    if group_id == 35:
         names[:3] = _INFINITE_LEADERS
-    span = max(1, end - begin)
-    fraction = min(1.0, max(0.0, (now - begin) / span))
-    for index, name in enumerate(names):
-        if infinite and index < 3:
-            score, stime = max_score, begin - 3 + index
-        else:
-            rng = Random(_seed('ow_bot', begin, group_id, uid, index))
-            goal = rng.randint(int(max_score * 0.25), int(max_score * 0.92))
-            pace = min(1.0, fraction / rng.uniform(0.35, 0.95))
-            score = (int(goal * pace) // 100) * 100
-            stime = begin + int(span * min(fraction, 0.9))
-        yield 900000000 + index, name, score, stime
+    bots = sea_sim.advance(rt, uid, group, AREA_SCORE_CONFIGS[bc['areaScoreConfigID']],
+                           MONSTER_GROUP_SCORES, now)
+    for name, bot in zip(names, bots):
+        yield bot['uid'], name, bot['score'], bot['score_time']
 
 
 def _encode_bots(uid: int, rt: dict, group: dict, now: int, player_level: int, codec, player_tag: int, brief_tag: int) -> bytes:
     out = bytearray()
-    for bot_uid, name, score, stime in _ow_opponents(uid, rt, group, now):
+    for index, (bot_uid, name, score, stime) in enumerate(_ow_opponents(uid, rt, group, now)):
+        bot = rt['sea_bots'][index] if group['groupLevel'] == rt['group'] else {}
         p = (
             codec.field(1, bot_uid)
             + codec.field(2, score)
             + codec.field(3, stime)
-            + codec.field(7, score)
+            + _invasion_wire(bot, codec)
+            + codec.field(7, bot.get('max_score', score))
             + codec.field(8, 0)
         )
         b = (
@@ -320,13 +320,8 @@ def _encode_bots(uid: int, rt: dict, group: dict, now: int, player_level: int, c
     return bytes(out)
 
 
-def _encode_self_player(state: dict, rt: dict, codec) -> bytes:
-    uid = int(state['uid'])
-    out = bytearray(
-        codec.field(1, uid)
-        + codec.field(2, int(rt.get('score', 0)))
-        + codec.field(3, int(rt.get('score_time', rt['begin'])))
-    )
+def _invasion_wire(rt, codec):
+    out = bytearray()
     for inv in rt.get('invasions', []):
         inv_b = (
             codec.field(1, int(inv['id']))
@@ -338,6 +333,17 @@ def _encode_self_player(state: dict, rt: dict, codec) -> bytes:
             + codec.field(7, int(inv.get('invasion_id', 0)))
         )
         out.extend(codec.field(4, inv_b))
+    return bytes(out)
+
+
+def _encode_self_player(state: dict, rt: dict, codec) -> bytes:
+    uid = int(state['uid'])
+    out = bytearray(
+        codec.field(1, uid)
+        + codec.field(2, int(rt.get('score', 0)))
+        + codec.field(3, int(rt.get('score_time', rt.get('begin', 0))))
+    )
+    out.extend(_invasion_wire(rt, codec))
     for av in rt.get('avatar_list', []):
         out.extend(codec.field(5, _encode_endless_avatar(av, codec)))
     for ef in rt.get('effect_items', []):
@@ -376,9 +382,12 @@ def data(save, body, codec, catalog):
             return 1252, codec.field(1, 2), 2  # LEVEL_LACK
         just_join = int(rt.get('is_just_join', 0))
         rt['is_just_join'] = 0
+        bots = _encode_bots(int(state['uid']), rt, group, now, int(state['main']['level']), codec, 8, 9)
         _replace_state(save, state)
-    uid = int(state['uid'])
-    main = state['main']
+    return _ranking_packet(state, rt, group, bots, just_join, codec)
+
+
+def _ranking_packet(state, rt, group, bots, just_join, codec):
     top = _top_group_for_player_group(int(group['playerGroup'])) or group
     top_id = int(top['groupLevel'])
     top_count = 20 if top_id == int(rt['group']) else 19
@@ -395,7 +404,7 @@ def data(save, body, codec, catalog):
         + codec.field(7, int(rt['end']))
         + codec.field(8, _encode_self_player(state, rt, codec))
         + codec.field(9, old_endless._encode_self_brief(state, codec))
-        + _encode_bots(uid, rt, group, now, int(main['level']), codec, 8, 9)
+        + bots
         + codec.field(10, int(rt['random_seed']))
     )
     for iid, num in sorted(rt.get('items', {}).items()):
@@ -431,6 +440,8 @@ def stage_inner_data(save, body, codec, catalog):
         rt, group, _ = _ensure_runtime(state)
         if rt is None:
             return 1259, codec.field(1, 1), 1
+        rt.pop('sea_win', None)
+        rt['sea_area'] = area_id
         _replace_state(save, state)
     battles = BATTLE_AREAS_BY_AREA_ID.get(area_id, [])
     payload = bytearray(codec.field(1, 0))
@@ -469,6 +480,7 @@ def battle_begin(save, body, codec, catalog):
         rt, _, now = _ensure_runtime(state)
         if rt is None or dispatch_jobs.unavailable(state, [a["avatar_id"] for a in rt.get("avatar_list", ())]):
             return 1271, codec.field(1, 1), 1
+        rt.pop('sea_win', None)
         rt['active_battle'] = {
             'battle_id': battle_id,
             'monster_group_id': monster_group_id,
@@ -487,6 +499,15 @@ def battle_end(save, body, codec, catalog):
         rt, _, _ = _ensure_runtime(state)
         if rt is None:
             return 1273, codec.field(1, 1), 1
+        req = codec.decode(body)
+        active = rt.get('active_battle') or {}
+        bid = req.get(1, [0])[0]
+        tx = req.get(11, [b''])[0]
+        if (bid and bid == active.get('battle_id') and req.get(6) == [1]
+                and tx and tx == active['transaction_str'].encode('utf8')):
+            for event in rt['invasions']:
+                if event.get('battle_id') == bid:
+                    rt['sea_win'] = [event['id'], bid, active['transaction_str']]
         rt['active_battle'] = None
         _replace_state(save, state)
     return 1273, codec.field(1, 0), 0
@@ -543,21 +564,18 @@ def finish_monster_group(save, body, codec, catalog):
         base_pts = MONSTER_GROUP_SCORES.get(group_id, 0)
         old_score = int(rt.get('score', 0))
         finished = rt.setdefault('finish_monster_group_list', [])
-        first_clear = group_id > 0 and group_id not in finished
-        if first_clear:
-            if is_boss:
-                from modules29 import story_missions
-                story_missions.record_event(state, 350, amount=5)
-            finished.append(group_id)
-            rt['score'] = old_score + base_pts
-        if is_boss and extra_score > 0:
-            capped = min(extra_score, int(group.get('extraScore', 1000)))
-            prev_extra = int(rt.get('boss_extra_score', 0))
-            if capped > prev_extra:
-                rt['boss_extra_score'] = capped
-                rt['score'] = int(rt['score']) + (capped - prev_extra)
+        if group_id not in sea_sim.route(sc):
+            return 1257, codec.field(1, 1), 1
+        bonus = min(extra_score, group['extraScore']) if is_boss else 0
+        first_clear, delta = sea_sim.credit(rt, group_id, base_pts, bonus)
+        if is_boss and first_clear:
+            from modules29 import story_missions
+            story_missions.record_event(state, 350, amount=5)
+            sea_war.supply(rt, boss_groups)
+        rt['score'] = old_score + delta
         rt['max_score'] = max(int(rt.get('max_score', 0)), int(rt['score']))
-        rt['score_time'] = now
+        if rt['score'] != old_score:
+            rt['score_time'] = now
         partial = rt.setdefault('monster_group_progress', {}).pop(str(group_id), {})
         if req_avatars:
             rt['avatar_list'] = req_avatars
@@ -639,16 +657,24 @@ def use_item(save, body, codec, catalog):
     item_id = int(req.get(1, [0])[0]) if 1 in req and req[1] else 0
     target_uid = int(req.get(2, [0])[0]) if 2 in req and req[2] else 0
     item_num = int(req.get(4, [1])[0]) if 4 in req and req[4] else 1
-    item_num = max(1, item_num)
+    if item_num < 1 or item_id not in ITEMS_BY_ID:
+        return 1255, codec.field(1, 1), 1
     with save.lock:
         state = deepcopy(save.reload())
         rt, _, now = _ensure_runtime(state)
         if rt is None:
             return 1255, codec.field(1, 10), 10  # NOT_JOIN
+        if (ITEMS_BY_ID[item_id]['type'] == 3
+                and state.get('endless_runtime', {}).get('interaction_mode') == 'peace'):
+            return 1255, codec.field(1, 9), 9
+        if item_id == sea_war.ITEM:
+            return _send_invasion(save, state, rt, now, req, target_uid, item_num, codec, catalog)
         items = rt.setdefault('items', {})
         have = int(items.get(str(item_id), 0))
         if have < item_num:
             return 1255, codec.field(1, 2), 2  # ITEM_LACK
+        if ITEMS_BY_ID[item_id]['type'] == 3 and not (rt.get('active_battle') or {}).get('battle_id'):
+            return 1255, codec.field(1, 1), 1
         items[str(item_id)] = have - item_num
         if items[str(item_id)] <= 0:
             items.pop(str(item_id), None)
@@ -661,17 +687,6 @@ def use_item(save, body, codec, catalog):
             effs = [e for e in effs if int(e['item_id']) != item_id]
             effs.append({'item_id': item_id, 'num': item_num})
             rt['effect_items'] = effs
-        elif itype == 1:  # INVASION
-            new_inv_id = int(rt.get('next_unique_id', 1))
-            rt['next_unique_id'] = new_inv_id + 1
-            rt.setdefault('war_info_list', []).append({
-                'uid': int(state['uid']),
-                'type': 4,
-                'item_id': item_id,
-                'target_id': target_uid,
-                'invasion_id': new_inv_id,
-                'time': now,
-            })
         elif itype == 3 and battle_id > 0:  # TRAP
             uid_trap = int(rt.get('next_unique_id', 1))
             rt['next_unique_id'] = uid_trap + 1
@@ -728,17 +743,15 @@ def finish_invasion_monster(save, body, codec, catalog):
         rt, _, _ = _ensure_runtime(state)
         if rt is None:
             return 1263, codec.field(1, 3), 3  # NOT_JOIN
-        sub_score = 0
-        kept = []
-        for inv in rt.get('invasions', []):
-            if int(inv.get('id', 0)) == inv_id:
-                sub_score = int(inv.get('sub_score', 0))
-            else:
-                kept.append(inv)
-        rt['invasions'] = kept
-        if sub_score > 0:
-            rt['score'] = int(rt.get('score', 0)) + sub_score
-            rt['max_score'] = max(int(rt.get('max_score', 0)), int(rt['score']))
+        inv = next((v for v in rt['invasions'] if v['id'] == inv_id), None)
+        if not inv or not battle_id or inv.get('battle_id') != battle_id:
+            return 1263, codec.field(1, 4), 4
+        # The native client completes 1272 before 1262, with the same transaction.
+        if not tx or rt.get('sea_win') != [inv_id, battle_id, tx] or not any(
+                ba['battleID'] == battle_id for ba in BATTLE_AREAS_BY_AREA_ID.get(rt.get('sea_area'), ())):
+            return 1263, codec.field(1, 1), 1
+        rt.pop('sea_win')
+        sub_score = sea_war.clear(rt, state['uid'], rt, inv, rt['world_time'])
         cleared = _clear_single_battle_buffs(rt)
         score = int(rt.get('score', 0))
         _replace_state(save, state)
@@ -765,7 +778,19 @@ def report_data(save, body, codec, catalog):
         rt, _, _ = _ensure_runtime(state)
         if rt is None:
             return 1267, codec.field(1, 1), 1
-        if rtype == 2 and 3 in req and req[3] and isinstance(req[3][0], bytes):
+        if rtype == 1:
+            raw = req.get(2, [None])[0]
+            report = codec.decode(raw) if isinstance(raw, bytes) else {}
+            event = next((v for v in rt['invasions'] if v['id'] == report.get(1, [0])[0]), None)
+            bid = report.get(2, [0])[0]
+            bc = BATTLE_CONFIGS_BY_ID[rt['battle_config_id']]
+            if (not event or not bid or event.get('battle_id') not in (None, 0, bid)
+                    or not any(ba['battleID'] == bid for area in bc['areaIDList']
+                               for ba in BATTLE_AREAS_BY_AREA_ID[area])
+                    or any(v != event and v.get('battle_id') == bid for v in rt['invasions'])):
+                return 1267, codec.field(1, 1), 1
+            event['battle_id'] = bid
+        elif rtype == 2 and 3 in req and req[3] and isinstance(req[3][0], bytes):
             bd = codec.decode(req[3][0])
             bid = int(bd.get(1, [0])[0]) if 1 in bd and bd[1] else 0
             gear = int(bd.get(2, [0])[0]) if 2 in bd and bd[2] else 0
@@ -909,6 +934,10 @@ def gm_apply(state: dict, option: str, value) -> None:
         if (type(value) is not int or value not in GROUPS_BY_LEVEL
                 or GROUPS_BY_LEVEL[value]['playerGroup'] != _default_group_for_level(int(state['main']['level']))['playerGroup']):
             raise ValueError('invalid ow_endless group')
+        if value != rt['group'] and (rt['invasions'] or any(b.get('invasions') for b in rt.get('sea_bots', ()))):
+            raise ValueError('unresolved interference')
+        if value == rt['group']:
+            return
         rt['group'] = value
         new_group = GROUPS_BY_LEVEL[value]
         bc = _default_battle_config(new_group, int(rt['begin']))
@@ -916,6 +945,8 @@ def gm_apply(state: dict, option: str, value) -> None:
     elif option == 'ow_endless_battle_config':
         if type(value) is not int or value not in BATTLE_CONFIGS_BY_ID:
             raise ValueError('invalid battle_config_id')
+        if value != rt['battle_config_id'] and (rt['invasions'] or any(b.get('invasions') for b in rt.get('sea_bots', ()))):
+            raise ValueError('unresolved interference')
         rt['battle_config_id'] = value
     elif option == 'ow_endless_reset':
         rt['score'] = 0
@@ -929,6 +960,94 @@ def gm_apply(state: dict, option: str, value) -> None:
         rt['scene_gear_by_battle'] = {}
         rt['invasions'] = []
         rt['active_battle'] = None
+        rt.pop('sea_win', None)
+        rt.pop('sea_supply', None)
         rt['items'] = dict(_STARTER_ITEMS)
     else:
         raise ValueError('unsupported ow_endless option')
+
+
+def _send_invasion(save, state, rt, now, req, target, count, codec, catalog):
+    group = GROUPS_BY_LEVEL[rt['group']]
+    cfg = INVADES_BY_HARD[group['groupHardLevel']]
+    raw = req.get(3, [None])[0]
+    selection = codec.decode(raw) if isinstance(raw, bytes) else {}
+    team = codec.numeric_list(selection, 2)
+    supplied = codec.numeric_list(selection, 3)
+    owned = {av['id'] for av in state['avatars'] if av.get('star')}
+    shared = state.get('endless_runtime', {})
+    if shared.get('interaction_mode') == 'peace':
+        return 1255, codec.field(1, 9), 9
+    if count != 1 or shared.get('current_mode') != 2 or shared.get('begin') != rt['begin']:
+        return 1255, codec.field(1, 9), 9
+    if selection.get(1) != [cfg['invadeID']]:
+        return 1255, codec.field(1, 8), 8
+    if (not 1 <= len(team) <= cfg['avatarMaxNum'] or len(set(team)) != len(team)
+            or not set(team) <= owned):
+        return 1255, codec.field(1, 3), 3
+    if catalog is None:
+        catalog = {'growth': json.loads((_FIXTURES / 'growth_catalog.json').read_bytes())}
+    buffs = sea_war.team_buffs(cfg['invadeID'], team, state['avatars'], catalog)
+    if supplied and sorted(supplied) != sorted(buffs):
+        return 1255, codec.field(1, 3), 3
+    uid = state['uid']
+    list(_ow_opponents(uid, rt, group, now))
+    rc, eid = sea_war.launch(rt, uid, uid, target, now, cfg, ITEMS_BY_ID[sea_war.ITEM]['paramTime'], buffs)
+    if rc:
+        return 1255, codec.field(1, rc), rc
+    _replace_state(save, state)
+    return 1255, (codec.field(1, 0) + codec.field(2, eid) + codec.field(3, sea_war.ITEM)
+                  + codec.field(7, target) + codec.field(8, len(buffs))), 0
+
+
+def heartbeat(save, state, shared, session, now):
+    sea = state.get('ow_endless_runtime', {})
+    if not sea.get('max_score') or sea.get('begin') != shared.get('begin'):
+        return
+    before = shared.get('interaction_time', 0)
+    if not rivals.sample(shared, session, now):
+        return
+    elapsed = shared.get('interaction_time', 0) - before
+    # Keep the shared exposure budget moving without ticking inactive tower fuses.
+    for bomb in shared.get('bombs', ()):
+        bomb['deadline'] += elapsed
+    sea['sea_seconds'] = sea.get('sea_seconds', 0) + elapsed
+    rt, group, now = _ensure_runtime(state, now)
+    if not rt:
+        return
+    list(_ow_opponents(state['uid'], rt, group, now))
+    if elapsed:
+        sea_war.act(rt, shared, state['uid'], now, INVADES_BY_HARD[group['groupHardLevel']],
+                    ITEMS_BY_ID[sea_war.ITEM]['paramTime'])
+    _replace_state(save, state)
+
+
+def changes(save, codec, previous, inventory, *, refresh=False):
+    with save.lock:
+        state = save.reload()
+        rt = state.get('ow_endless_runtime', {})
+        if state.get('endless_runtime', {}).get('current_mode') != 2 or not rt:
+            return ()
+        packets = []
+        if inventory:
+            packets.append((1253, b''.join(codec.field(1, _encode_item(int(k), v, codec))
+                                           for k, v in rt['items'].items()), None))
+        count = rt.get('sea_seq', 0) - previous
+        if count > 0:
+            rows = rt['war_info_list'][-count:]
+            actors = sea_war.roster(rt, state['uid'])
+            for uid in sorted({w[k] for w in rows for k in ('uid', 'target_id')}):
+                if uid in actors:
+                    data = _encode_self_player({'uid': uid}, actors[uid], codec)
+                    packets.append((1277, codec.field(1, data), None))
+            for row in rows:
+                packets.append((1274, codec.field(1, _encode_war_info(row, codec)), None))
+            # 1277 updates GroupInfo but the visible leaderboard repaints on 1252.
+            # Never regenerate level data while the player is in a map.
+            if refresh and not rt.get('active_battle'):
+                snap = deepcopy(rt)
+                group = GROUPS_BY_LEVEL[snap['group']]
+                bots = _encode_bots(state['uid'], snap, group, snap['world_time'],
+                                    state['main']['level'], codec, 8, 9)
+                packets.append(_ranking_packet(state, snap, group, bots, 0, codec))
+        return tuple(packets)

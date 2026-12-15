@@ -1,18 +1,39 @@
 """Run with the Windows builder Python. No device or user settings needed."""
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock,patch
 
-APP=Path(__file__).resolve().parent/'app'
+APP=Path(os.environ.get('B29_RELEASE_APP',Path(__file__).resolve().parent/'app'))
 sys.path.insert(0,str(APP))
 import build29
 import launch_gui as gui
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_dual_names(self):
+        self.assertEqual(build29.OUTPUT,'B29-v0.2.0')
+        self.assertEqual(build29.APK,'BH2019-LOCRENASCI-B29-v0.2.0-A32.apk')
+        self.assertEqual(build29.X86,'BH2019-LOCRENASCI-B29-v0.2.0-X86.apk')
+        self.assertEqual(gui.OUTPUT,build29.OUTPUT)
+
+    def test_dual_recipe(self):
+        plan=json.loads((APP/'plan.json').read_bytes())
+        self.assertEqual(plan.get('version'),build29.VERSION,'Set B29_RELEASE_APP to the materialized v0.2.0 app')
+        self.assertEqual(plan['x86_host'],build29.filehash(APP/'x86-host.zip'))
+        self.assertEqual(plan['host'],build29.filehash(APP/'host.zip'))
+        for abi,entries in [('armeabi-v7a',plan['apk']),('x86',plan['x86'])]:
+            libs=[n for n in entries if n.startswith('lib/')]
+            self.assertEqual(len(libs),19)
+            self.assertEqual({n.split('/')[1] for n in libs},{abi})
+        for name,row in plan['apk'].items():
+            if name.startswith(('lib/','assets/chaquopy/','META-INF/','assets/server29-runtime.')):
+                continue
+            self.assertEqual(row['sha256'],plan['x86'][name],name)
+
     def test_runtime_boundary(self):
         plan=json.loads((APP/'plan.json').read_bytes())
         sources={p.relative_to(APP).as_posix() for p in (APP/'server29').rglob('*.py')}

@@ -43,6 +43,6 @@ class StageTests(unittest.TestCase):
      self.assertEqual([recv_packet(conn)['header']['cmd'] for _ in range(5)], [11, 25, 27, 42, 557])
      cmd, stages = request(conn, 41, s.field(1, 10101))
      self.assertEqual((cmd, stages[1]), (42, [0]))
-     self.assertEqual(s.decode(stages[2][0]), {1: [10101], 2: [1], 5: [0, 2]})
+     self.assertEqual(s.decode(stages[2][0]), {1: [10101], 2: [1], 5: [0, 2], 16: [1]})
    finally:stop(servers)
    self.assertEqual(json.loads(save.read_text(encoding='utf8')),after)

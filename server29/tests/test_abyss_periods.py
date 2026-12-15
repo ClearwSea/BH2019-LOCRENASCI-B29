@@ -51,7 +51,7 @@ class AbyssPeriods(unittest.TestCase):
                 self.assertEqual(group['groupLevel'], 21)
                 self.assertEqual(rt['last_reward']['group_level'], 11)
                 self.assertEqual(rt['last_reward']['progress_or_score'], 5)
-                self.assertEqual(rt['last_reward']['reward_id'], 41102 if module is endless else 41101)
+                self.assertEqual(rt['last_reward']['reward_id'], 41102)
                 rt[metric] = 7
                 s['main']['level'] = 70
                 rt, group, _ = module._ensure_runtime(s, T3)
@@ -128,7 +128,7 @@ class AbyssPeriods(unittest.TestCase):
                     reply = endless.last_reward(Save(path), b'', game29, None)
                     after = Save(path).reload()
                     self.assertEqual(after['endless_runtime']['group'], 12)
-                    self.assertEqual(after['ow_endless_runtime']['group'], 12)
+                    self.assertEqual(after['ow_endless_runtime']['group'], 11)  # 5000 points falls below retention
                     results.append(reply[1])
         self.assertTrue(all(result == results[0] for result in results))
 

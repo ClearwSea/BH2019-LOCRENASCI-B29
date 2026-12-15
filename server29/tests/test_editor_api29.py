@@ -143,7 +143,8 @@ class PortableEditorTests(unittest.TestCase):
         account=self.api.dispatch('load',{'id':'current'})['account']
         result=self.api.dispatch('apply',{'account':account,'operation':{'op':'story_unlock','stage_id':10201}})
         self.assertIn(1,result['finished_chapter_list'])
-        self.assertIn(41001,result['finished_guides'])
+        self.assertEqual(result['finished_guides'], [])
+        result['finished_guides'] = [40001, 41001]
         stages={r['id']:r for r in result['stage_list']}
         self.assertEqual(stages[10115]['progress'],self.api.stage_rows[10115]['maxProgress'])
         self.api.dispatch('save',{'account':result})
@@ -151,7 +152,7 @@ class PortableEditorTests(unittest.TestCase):
         self.assertIn(1,CODEC.decode(body).get(3,[]))
         result2=self.api.dispatch('apply',{'account':result,'operation':{'op':'story_unlock','stage_id':10201}})
         self.assertEqual(result2['finished_chapter_list'].count(1),1)
-        self.assertEqual(result2['finished_guides'].count(41001),1)
+        self.assertEqual(result2['finished_guides'], [40001, 41001])
 
     def test_story_stars_and_level_guard(self):
         state=self.api.save.reload(); state['main']['level']=80;self.api.save.commit()

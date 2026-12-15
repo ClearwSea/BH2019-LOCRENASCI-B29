@@ -250,7 +250,14 @@ class UI29Checks(unittest.TestCase):
         banner_manifest = self.out / 'gm-banners.json'
         banners = json.loads(banner_manifest.read_text(encoding='utf8')) if banner_manifest.is_file() else []
         with ZipFile(self.out / 'artwork.zip') as output:
-            self.assertEqual(report['images'] + len(banners), len(output.namelist()))
+            maps = {
+                'PicMapOW01.png': 'a613c159c6ca7619b864e9e0f369df2a298a946007408a721cd07a2ebbd3baa0',
+                'PicMapOW02.png': 'a1d6a185a0eaaaa9cde1d80634cfc8ddd1f4f59a5752d453288f5e5b66da9e39',
+            }
+            for name, digest in maps.items():
+                self.assertEqual(hashlib.sha256(output.read('prototype-assets/spriteoutput/openworld/' + name)).hexdigest(), digest)
+            self.assertEqual(len(set(output.namelist())), len(output.namelist()))
+            self.assertEqual(report['images'] + len(banners) + len(maps), len(output.namelist()))
             self.assertEqual(report['base_images'] + len(manifest['added']), report['images'])
             self.assertEqual(report['retired'], manifest['retired'])
             for row in banners:

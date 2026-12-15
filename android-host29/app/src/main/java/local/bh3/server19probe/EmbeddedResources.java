@@ -167,13 +167,15 @@ final class EmbeddedResources {
     }
     static boolean verified(File file, JSONObject item) throws Exception { return verified(file, item, null); }
     private static boolean verified(File file, JSONObject item, BytesProgress bytes) throws Exception {
-        if (!file.isFile() || file.length() != item.getLong("size")) return false;
+        boolean localized = StoryVoice29.NAME.equals(file.getName()) && file.length() == StoryVoice29.SIZE
+                && StoryVoice29.BASE.equals(item.getString("sha256"));
+        if (!file.isFile() || (!localized && file.length() != item.getLong("size"))) return false;
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         try (InputStream in = new FileInputStream(file)) {
             byte[] buffer = new byte[131072]; int count;
             while ((count = in.read(buffer)) != -1) { digest.update(buffer, 0, count); if (bytes != null) bytes.add(count); }
         }
-        return hex(digest.digest()).equals(item.getString("sha256"));
+        return hex(digest.digest()).equals(localized ? StoryVoice29.RESULT : item.getString("sha256"));
     }
     /** Validate the entire selected pack before replacing any installed video. */
     static void verifyPack(InputStream source, Map<String, JSONObject> manifest) throws Exception {
@@ -281,6 +283,11 @@ final class EmbeddedResources {
                         && !SUPPLY_MOVIES.contains(item.getKey())) throw new VideoRequired();
             bytes.finish();
             progress.skipped("extract");
+        }
+        String voice = audio + StoryVoice29.NAME;
+        if (resources.containsKey(voice) && StoryVoice29.BASE.equals(resources.get(voice).getString("sha256"))) {
+            progress.update("正在准备剧情语音……");
+            StoryVoice29.install(target(context, voice));
         }
         try { supplyIndex(index,resources.get(VIDEO_INDEX),true); }
         catch (Exception e) { android.util.Log.w("B29Supply","Using static banners",e); }

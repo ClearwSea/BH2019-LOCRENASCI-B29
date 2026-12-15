@@ -22,11 +22,12 @@ class BulletinTests(unittest.TestCase):
             for body in (b'',g.field(1,0),g.field(1,1)):
                 whole, rows = self.fetch(body)
                 self.assertEqual(whole,[1])
-                self.assertEqual(len(rows),6)
+                self.assertEqual(len(rows),8)
                 for tab in (0,1):
-                    guide, update = [r for r in rows.values() if r[2]==[tab]]
-                    self.assertGreater(guide[3],update[3])
-                    for r,key,title in ((guide,'announcement','V2.9离线版说明'),(update,'update','更新公告V0.1.0')):
+                    guide, latest, update = [r for r in rows.values() if r[2]==[tab]]
+                    self.assertGreater(guide[3],latest[3])
+                    self.assertEqual(latest[3][0],update[3][0]+1)
+                    for r,key,title in ((guide,'announcement','V2.9离线版说明'),(latest,'update','更新公告V0.2.0'),(update,'update','更新公告V0.1.0')):
                         self.assertEqual(r[4],[title.encode()])
                         self.assertEqual(r[6],[('Event/Immediately/B29/'+key).encode()])
                         self.assertIn(b'GITHUB/ClearwSea',r[8][0])
@@ -36,12 +37,31 @@ class BulletinTests(unittest.TestCase):
                 self.assertEqual([rows[i][6][0].split(b'/')[-1] for i in (1,2)],[b'bridge1',b'bridge2'])
                 self.assertEqual([r[2][0] for r in rows.values()].count(2),2)
 
+    def test_x86_announcement(self):
+        for tab in (0, 1):
+            key = 201930 + tab
+            whole, rows = self.fetch(g.field(1, 2) + g.field(2, key))
+            self.assertEqual((whole, list(rows)), ([0], [key]))
+            self.assertEqual(rows[key][2], [tab])
+            text = rows[key][8][0].decode()
+            self.assertEqual(text.count('<color='), text.count('</color>'))
+            self.assertEqual(text.count('<b>'), text.count('</b>'))
+            self.assertEqual(re.findall(r'^(\d+)\.\u00a0', text, re.M), ['1', '2', '3', '4', '5', '6'])
+            plain = re.sub(r'<[^>]+>', '', text)
+            self.assertIn('5.\xa0尝试修复主线关卡问题及战斗复活异常的问题。', plain.splitlines())
+            self.assertIn('6.\xa0尝试修复部分主线剧情对话没有声音的问题。', plain.splitlines())
+            for phrase in ('14.0.29.0', '9.5.39.0', '兼容性检查', '@Hssssssssi', '无尽深渊', '迪拉克之海', '主线 1-1'):
+                self.assertIn(phrase, text)
+            self.assertNotIn('你为什么不笑', text)
+
     def test_release_copy_and_inline_numbers(self):
         _, rows = self.fetch(b'')
         for tab in (0, 1):
             guide, update = (rows[key+tab][8][0].decode() for key in (201910, 201920))
+            self.assertNotIn('你为什么不笑', guide)
+            self.assertIn('@Hssssssssi、@你为什么不笑', update)
             for page in (guide, update):
-                self.assertIn('@Hssssssssi、@你为什么不笑', page)
+                self.assertIn('@Hssssssssi', page)
                 self.assertEqual(page.count('<color='), page.count('</color>'))
             self.assertIn('此版本由独立打包器进行构建', update)
             self.assertIn('使用角色及报错截图', update)

@@ -9,6 +9,9 @@ EVIDENCE = BASE / 'fixtures' / 'id_validation.json'
 GUIDE_IDS = frozenset(json.loads((BASE / 'fixtures' / 'guide_ids29.json').read_text(encoding='utf8'))['ids'])
 
 def normalize_progress(state):
+    from modules29.battle_stage import normalize_main_completion, chapter_one_floor
+    normalize_main_completion(state)
+    chapter_one_floor(state)
     core_skills.normalize(state)
     awake.sync(state)
     for item in state.get('stigmata', ()):

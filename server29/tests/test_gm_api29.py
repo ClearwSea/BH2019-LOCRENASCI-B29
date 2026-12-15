@@ -63,6 +63,20 @@ class GMTests(unittest.TestCase):
    c.sendall(frame29.pack(6,b''));self.assertEqual(recv(c)['header']['cmd'],7)
    c.sendall(frame29.pack(10,b''));r=recv(c);self.assertEqual(r['header']['cmd'],11)
    d=game29.decode(bytes.fromhex(r['body_hex']));self.assertEqual(d[5],[12345])
+ def test_abyss_interaction_modes(self):
+  self.req({'action':'captain','values':{'level':80}})
+  info=self.req({'action':'state'})['gameplay']
+  self.assertEqual(info['endless']['interaction_mode'],'standard')
+  def change(mode):
+   return self.req({'action':'gameplay','option':'endless_interaction','value':mode,
+                    'effective_begin':info['effective_begin']})
+  for mode in ('light','peace','standard'):
+   self.assertEqual(change(mode)['gameplay']['endless']['interaction_mode'],mode)
+   self.assertEqual(json.loads(self.path.read_bytes())['endless_runtime']['interaction_mode'],mode)
+  before=self.path.read_bytes()
+  with self.assertRaises(HTTPError):change('invalid')
+  self.assertEqual(before,self.path.read_bytes())
+
  def test_boss_placeholder_and_invalid(self):
   self.req({'action':'captain','values':{'level':80}})
   before=self.path.read_bytes(); state=self.req({'action':'state'}); self.assertEqual(len(state['gameplay']['bosses']),16)

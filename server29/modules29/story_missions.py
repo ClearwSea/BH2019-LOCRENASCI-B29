@@ -178,6 +178,10 @@ def projection(state):
     for row in LINEAR:
         mid = row['id']
         done = row['param'] in completed
+        # The remade finale 10218 already has mission 10060. Keep genuine
+        # legacy clears and receipts without offering a retired destination.
+        if mid == 10062 and not done and mid not in claims:
+            continue
         eligible = not row['previous'] or row['previous'] in claims
         # JP UnlockUIData 3/4 require the first mission even in Doing state.
         # The step UI has no button for claiming old linear predecessors.

@@ -1,3 +1,4 @@
+import hashlib
 import struct
 import unittest
 import json
@@ -58,10 +59,12 @@ class RealTableTests(unittest.TestCase):
     def test_guide_fixture_matches_all_native_rows(self):
         fixture = Path(__file__).resolve().parents[2] / 'server29/fixtures/guide_ids29.json'
         actual = json.loads(fixture.read_text(encoding='utf8'))
-        tables = read_tables(os.environ['BH29_EXCEL_CAB'], {'TutorialData', 'StageTutorialData', 'CgData'})
+        cab = Path(os.environ['BH29_EXCEL_CAB'])
+        self.assertEqual(actual['cab_sha256'], hashlib.sha256(cab.read_bytes()).hexdigest())
+        tables = read_tables(cab, {'TutorialData', 'StageTutorialData', 'CgData', 'TutorialStepData'})
         expected = {name: sorted({r[key] for r in tables[name] if r[key] > 0}) for name, key in
-                    (('TutorialData', 'id'), ('StageTutorialData', 'tutorialId'), ('CgData', 'CgID'))}
-        self.assertEqual(actual['tables'], expected)
+                    (('TutorialData', 'id'), ('StageTutorialData', 'tutorialId'), ('CgData', 'CgID'), ('TutorialStepData', 'id'))}
+        self.assertEqual(actual['tables'], sorted(expected))
         self.assertEqual(actual['ids'], sorted(set().union(*map(set, expected.values()))))
 
     def test_avatar_source_set_and_translations(self):

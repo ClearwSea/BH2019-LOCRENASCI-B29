@@ -159,7 +159,7 @@ def command(context, req):
                 if type(req['value']) is not int or req['value'] not in RATES:
                     raise ValueError('invalid dispatch speed')
                 state['dispatch_speed']=req['value']
-            elif opt in ('temperature','endless_group','endless_heal','endless_reset','endless_reselect'):
+            elif opt in ('temperature','endless_group','endless_heal','endless_reset','endless_reselect','endless_interaction'):
                 endless.gm_apply(state,opt,req['value'])
             elif opt in ('endless_select_type','ow_endless_temperature','ow_endless_group','ow_endless_battle_config','ow_endless_reset'):
                 ow_endless.gm_apply(state,opt,req['value'])

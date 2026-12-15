@@ -275,6 +275,7 @@ public final class GmProbeProvider implements Application.ActivityLifecycleCallb
 
     @Override public void onActivityResumed(Activity activity) {
         if (!GAME.equals(activity.getClass().getName())) return;
+        StartupArchitecture.resumed(activity);
         if (!enabled(activity)) {
             Log.i(TAG, "DISABLED");
             return;

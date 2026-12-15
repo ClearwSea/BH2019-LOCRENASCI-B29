@@ -24,9 +24,6 @@ public final class GmProbeLauncher extends IntegratedActivity {
         toggle.setOnCheckedChangeListener((button, checked) -> {
             getSharedPreferences(GmProbeProvider.PREFS, Context.MODE_PRIVATE)
                     .edit().putBoolean(GmProbeProvider.ENABLED, checked).apply();
-            if (checked) new android.app.AlertDialog.Builder(this)
-                    .setMessage("GM 界面沿用旧版资料，操作尚未适配 2.9，暂不可执行。")
-                    .setPositiveButton("知道了", null).show();
             Log.i("BH3GmViewProbe", "SETTING " + checked);
         });
         return toggle;

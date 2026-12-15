@@ -1,5 +1,6 @@
 """Local-only 2.9 dispatch and TCP probe. Captures include authentication data."""
 import select
+import time
 import argparse, datetime, json, os, socket, socketserver, threading, uuid
 from contextlib import ExitStack
 from http.server import ThreadingHTTPServer
@@ -9,7 +10,7 @@ from handshake29 import GMHTTP, HTTP, LOOPBACK
 from save29 import Save
 
 import frame29
-from modules29 import core_login, daily, endless, init_compat, router
+from modules29 import core_login, daily, endless, ow_endless, init_compat, router
 
 LIMIT=4*1024*1024
 HTTP_PORT = 32989
@@ -93,7 +94,7 @@ for _cid, _base in UNAVAILABLE_ACTIONS.items():
 
 # Only paired requests whose response requires just a retcode.
 TRANSACTION_REQUESTS = frozenset((
-    31, 33, 37, 39, 50, 74, 179, 191, 193, 195, 251, 332, 1957, 1643, 1650,
+    31, 33, 37, 39, 50, 74, 106, 179, 191, 193, 195, 251, 332, 1957, 1643, 1650,
     156, 158, 160, 162, 164, 166, 168, 171, 173, 175, 177, 181, 183, 209, 221, 241, 243, 358,
     701, 703, 705, 707, 709, 711, 713, 715, 717, 719, 721, 723, 725, 727, 729, 731,
     735, 737, 741, 780, 1109, 1111, 1205, 1207, 1209, 1629, 1631, 1633,
@@ -216,10 +217,49 @@ class Context:
             f.write(json.dumps(entry,ensure_ascii=False)+'\n'); f.flush()
 
 
+class StartupConfirmation:
+    """Confirm a pending compatibility prompt only after a stable login."""
+    def __init__(self, account):
+        self.token = None
+        path = Path(account)
+        if path.name != 'account.json' or path.parent.name != 'save':
+            return
+        self.root = path.parent.parent
+        try:
+            value = (self.root / 'abi.pending').read_text('ascii')
+            if str(uuid.UUID(value)) == value:
+                self.token = value
+        except (OSError, ValueError):
+            return
+        self.seen = set()
+        self.ready = None
+
+    def sent(self, command, rc):
+        if not self.token:
+            return
+        if command == 7:
+            self.ready = None
+            self.seen.clear()
+        elif command in (11, 63) and rc == 0:
+            self.seen.add(command)
+            if len(self.seen) == 2 and self.ready is None:
+                self.ready = time.monotonic()
+        elif command == 1 and self.ready is not None and time.monotonic() - self.ready >= 10:
+            try:
+                if (self.root / 'abi.pending').read_text('ascii') == self.token:
+                    (self.root / 'abi.live').write_text(self.token, 'ascii')
+            except (OSError, ValueError):
+                return
+            self.token = None
+
+
 class TCP(socketserver.BaseRequestHandler):
     def handle(self):
+        visited_abyss = False
+        sea_board = False
         ctx=self.server.context; ident=uuid.uuid4().hex; buf=b''; authed=False; logged=False
         paired_dirac = False
+        confirmation = StartupConfirmation(ctx.save.path)
         has_mission_snapshot = False
         send_lock = threading.Lock()
         ctx.log('tcp.jsonl',event='connect',connection=ident,peer=self.client_address)
@@ -239,9 +279,22 @@ class TCP(socketserver.BaseRequestHandler):
                         ctx.log('tcp.jsonl',event='packet',direction='in',connection=ident,cmd=cmd,name=NAMES.get(cmd,'UNKNOWN'),body_length=len(body),signature_status=sigstatus,computed_signature=parsed.get('computed_signature'),sign_type=h['sign_type'],retcode=None,raw_hex=packet.hex())
                         if sigstatus!='VALID': raise ValueError('invalid or unsupported signature')
                         updates = ()
+                        watch_war = logged and (cmd in (141, 143, 147) or (cmd == 1 and visited_abyss))
+                        if cmd in (139, 513, 515, 1258, 1270):
+                            sea_board = False
+                        watch_sea = logged and (cmd in (1254, 1256, 1262) or (cmd == 1 and visited_abyss))
+                        if watch_sea:
+                            sea_before = ctx.save.reload().get('ow_endless_runtime', {}).get('sea_seq', 0)
+                        if watch_war:
+                            war_before = ctx.save.reload().get('endless_runtime', {}).get('war_sequence', 0)
+                        if cmd in (1264, 145):
+                            paid_before = ctx.save.reload().get('abyss_paid_period')
                         choice_changed = False
                         signin_delivered = False
-                        if cmd==1 and not body: response=1; reply=b''; rc=None
+                        if cmd==1 and not body:
+                            if logged and visited_abyss:
+                                endless.heartbeat(ctx.save, ident, int(time.time()))
+                            response=1; reply=b''; rc=None
                         elif cmd == 4:
                             response, reply, rc = core_login.token(ctx.save, body, CODEC)
                             authed = rc == 0
@@ -284,6 +337,9 @@ class TCP(socketserver.BaseRequestHandler):
                                 previous = ctx.save.reload().get('endless_runtime', {}).get('current_mode')
                                 response, reply, rc = endless.enter(ctx.save, 1 if cmd == 139 else 2,
                                                                   CODEC, ctx.catalog, preview=preview)
+                                if not preview and rc == 0:
+                                    visited_abyss = True
+                                    sea_board = cmd == 1251
                                 choice_changed = not preview and not previous and rc == 0
                         elif logged and cmd in init_compat.COMMANDS:
                             def note_open(reason):
@@ -327,6 +383,7 @@ class TCP(socketserver.BaseRequestHandler):
                         elif logged and cmd in router.COMMANDS:
                             with ctx.save.lock:
                                 pending_before = ctx.save.reload().get('signin_pending') if cmd in (121, 334) else None
+                                mission_level = ctx.save.reload()['main']['level'] if cmd in (114, 288) else None
                                 try:
                                     response, reply, rc = router.dispatch(cmd, ctx.save, body, CODEC, ctx.catalog)
                                 except (OSError, ValueError, TypeError, KeyError, IndexError,
@@ -463,6 +520,8 @@ class TCP(socketserver.BaseRequestHandler):
                                         updates += (router.COMMANDS[1955](ctx.save,b"",CODEC,ctx.catalog),)
                                     if cmd in (114, 288):
                                         updates = (*updates, router.COMMANDS[112](ctx.save, b'', CODEC, ctx.catalog))
+                                        if ctx.save.reload()['main']['level'] > mission_level:
+                                            updates += (core_login.stage_data(ctx.save, field(1, 0), CODEC),)
                                     if cmd == 123:
                                         updates = (*updates, daily.signin_status_snapshot(ctx.save.reload(), CODEC))
                                     if cmd == 179:
@@ -495,6 +554,10 @@ class TCP(socketserver.BaseRequestHandler):
                             or (cmd == 1201 and decode(reply).get(5) == [1])
                         ):
                             after = (endless.player_update(ctx.save, CODEC),)
+                        elif rc == 0 and cmd in (1264, 145) and paid_before != ctx.save.reload().get('abyss_paid_period'):
+                            after = (core_login.main_data(ctx.save, b"", CODEC),
+                                     core_login.equipment_data(ctx.save, ALL_EQUIPMENT, CODEC),
+                                     init_compat.medal_data(ctx.save, CODEC))
                         elif rc == 0 and cmd == 58:
                             after = ((63, decode(reply)[5][0], 0),)
                         elif rc == 0 and cmd in (14, 18, 20, 54, 78, 271):
@@ -545,6 +608,8 @@ class TCP(socketserver.BaseRequestHandler):
                             after = (core_login.main_data(ctx.save, b"", CODEC),) + ((wd_rsp,) if wd_rsp else ())
                         elif rc == 0 and cmd == 1219:
                             after = (core_login.equipment_data(ctx.save, ALL_EQUIPMENT, CODEC),)
+                        elif rc == 0 and cmd == 106:
+                            after = (core_login.main_data(ctx.save, b"", CODEC),)
                         elif rc == 0 and cmd == 108:
                             after = (core_login.main_data(ctx.save, b"", CODEC),
                                      core_login.stage_data(ctx.save, field(1, 0), CODEC))
@@ -578,6 +643,11 @@ class TCP(socketserver.BaseRequestHandler):
                         elif cmd == 141 and rc == 1:
                             # A stale saved team can still contain a dead member.
                             after = endless.hp_update(ctx.save, CODEC, refresh=True)
+                        if watch_sea and rc in (None, 0):
+                            after += ow_endless.changes(ctx.save, CODEC, sea_before, cmd in (1254, 1256),
+                                                        refresh=sea_board and cmd == 1)
+                        if watch_war and rc in (None, 0):
+                            after += endless.changes(ctx.save, CODEC, war_before, cmd in (143, 147))
                         if rc == 0 and has_mission_snapshot and cmd in (
                             14, 18, 29, 31, 35, 37, 45, 50, 58, 143, 158, 162, 173, 175, 177, 181,
                             209, 1205, 1209,
@@ -588,6 +658,8 @@ class TCP(socketserver.BaseRequestHandler):
                             for out_cmd, out_body, out_rc in (*updates, (response, reply, rc), *after):
                                 out = frame29.pack(out_cmd, out_body, client_version=h['client_version'], uid=uid)
                                 self.request.sendall(out)
+                                if logged and confirmation.token:
+                                    confirmation.sent(out_cmd, out_rc)
                                 rawout.write(out)
                                 ctx.log('tcp.jsonl', event='packet', direction='out', connection=ident,
                                         cmd=out_cmd, name=NAMES.get(out_cmd, 'UNKNOWN'), body_length=len(out_body),

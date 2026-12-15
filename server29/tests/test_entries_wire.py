@@ -233,6 +233,9 @@ class MissingEntrySocketTests(unittest.TestCase):
                 for t in threads: t.join()
             after = json.loads(path.read_bytes())
             original = json.loads(before)
+            for row in original['stages']:
+                if 10101 <= row['id'] <= 10115 and row.get('progress') == 1:
+                    row['is_done'] = True
             self.assertEqual(after.pop('endless_runtime')['progress'], 0)
             self.assertEqual(after.pop('ow_endless_runtime')['score'], 0)
             if 'exboss_runtime' in after:
@@ -452,6 +455,9 @@ class EndlessReadOnlyOrderingTests(unittest.TestCase):
                     thread.join()
             after = json.loads(path.read_bytes())
             original = json.loads(before)
+            for row in original['stages']:
+                if 10101 <= row['id'] <= 10115 and row.get('progress') == 1:
+                    row['is_done'] = True
             self.assertEqual(after.pop('endless_runtime')['progress'], 0)
             self.assertEqual(after.pop('ow_endless_runtime')['score'], 0)
             if 'exboss_runtime' in after:

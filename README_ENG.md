@@ -6,7 +6,7 @@
 [简体中文](README.md) | English
 
   <p>
-    <img src="https://img.shields.io/badge/platform-Android%20ARMv7-007ec6" alt="Platform">
+    <img src="https://img.shields.io/badge/platform-Android%20A32%20%2B%20X86-007ec6" alt="Platform">
     <img src="https://img.shields.io/badge/runtime-Python-3776ab" alt="Runtime">
     <a href="https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/latest"><img src="https://img.shields.io/github/v/release/ClearwSea/BH2019-LOCRENASCI-B29" alt="Latest Release"></a>
     <a href="https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/latest"><img src="https://img.shields.io/github/downloads/ClearwSea/BH2019-LOCRENASCI-B29/total" alt="Total Downloads"></a>
@@ -40,7 +40,7 @@
 
 ## Overview
 
-**BH2019-LOCRENASCI-B29** builds an offline Android client for the 2019 Japanese V2.9 release of Honkai Impact 3rd. Build the **A32** phone edition (`armeabi-v7a`) on Windows. The game and its Python server run on the same device.
+**BH2019-LOCRENASCI-B29** builds an offline Android client for the 2019 Japanese V2.9 release of Honkai Impact 3rd. One Windows build produces **A32** for phones and **X86** for emulators (experimental). The game and its Python server run on the same device.
 
 The [universal Windows builder](https://github.com/ClearwSea/BH-LOCRENASCI-Builder) supplies the shared offline toolchain. This repository contains the project-owned V2.9 source and supplies the version-specific main ZIP through [Releases](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/latest). Import that ZIP into the base. See the [changelog](CHANGELOG.md) for version history.
 
@@ -48,7 +48,7 @@ The [universal Windows builder](https://github.com/ClearwSea/BH-LOCRENASCI-Build
 > - **AI / LLM / Agent** — Read the [universal guide](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/blob/main/docs/agent-guide.en.md) ([中文](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/blob/main/docs/agent-guide.md)) and [B29 guide](docs/agent-guide.en.md) ([中文](docs/agent-guide.md)) first. Confirm the target version and available inputs with the user.
 > - This project uses **VIBECODING**. See the device list below for test coverage. Some modes are still under development.
 > - The repository may lag behind ongoing development. You are welcome to fork and extend it.
-> - [Report issues](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/issues) with the full launcher version (e.g. `B29-V0.1.0`), device model or emulator version, Android version, reproduction steps and screenshots with personal information removed.
+> - [Report issues](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/issues) with the full launcher version (e.g. `B29-V0.2.0`), device model or emulator version, Android version, reproduction steps and screenshots with personal information removed.
 
 ## ✨ Features
 
@@ -57,8 +57,10 @@ The [universal Windows builder](https://github.com/ClearwSea/BH-LOCRENASCI-Build
 - **Android launcher and built-in tools** — Edit, import and export saves. Start with or without the tutorial or use a max-level save. GM controls include damage multipliers, supply selection and same-category shop replacements.
 - **Gameplay and progression** — Restoration work covers stage drops, fragments, missions, daily activity, monthly sign-in and missed rewards, forging, base and dorm management, expeditions, exploration, Open World errands and mech production.
 - **Two Abyss modes** — Choose Infinity Abyss or Dirac Sea each period. GM can reopen the selection while retaining separate progress and reward records for both modes.
+- **Simulated rivals** — Captains climb, compete and use items locally. Choose Standard, Light or Peaceful under GM → 深渊与战场 → 深渊.
+- **Story** — Chapter 1 first clears bring you to at least Level 7 after Normal 1-15. Some missing Japanese lines in Chapters 1 and 2 use existing Chinese recordings.
 - **Historical supplies** — Switching themes updates pools, titles, guarantee portraits and posters. Selected themes use animated layouts with static fallbacks. Offline schedules, reward weights and refresh times may differ from the original service.
-- **GUI and command line** — Both use the same inputs and signing key for A32 builds.
+- **GUI and command line** — Both use the same inputs and signing key for both APKs.
 - **Multiple versions** — Import B29 alongside B19 and B24 in the [universal base](https://github.com/ClearwSea/BH-LOCRENASCI-Builder). Switch versions or roll back while keeping settings and keys separate.
 
 ## ⚠️ Requirements and limitations
@@ -80,7 +82,7 @@ The [universal Windows builder](https://github.com/ClearwSea/BH-LOCRENASCI-Build
 > [!TIP]
 > **Disk space**
 >
-> Allow at least **10 GB** for temporary files, intermediate APKs and outputs, or **5 GB each** if temporary files and outputs are on separate drives. Allow additional space for input files, supplements and the base. The phone needs room to transfer, install and unpack the resources.
+> Allow at least **12 GB** for temporary files, intermediate APKs and outputs, or **6 GB each** if temporary files and outputs are on separate drives. Allow additional space for input files, supplements and the base. The phone needs room to transfer, install and unpack the resources.
 
 <a id="start"></a>
 
@@ -99,9 +101,9 @@ The [universal Windows builder](https://github.com/ClearwSea/BH-LOCRENASCI-Build
 
 | File | Source | Purpose and updates |
 | --- | --- | --- |
-| `BH-LOCRENASCI-Builder-Base-Windows-x64.zip` | [Builder release](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/latest) | Extract and run `构建器.exe`. V0.1.0 uses [1.1.1](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/tag/v1.1.1) or a compatible version. |
-| `BH2019-LOCRENASCI-B29-Builder-Main-v0.1.0.zip` | [B29 release](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/latest) | Import the main ZIP for the GUI, server, patches and rules. |
-| `BH2019-LOCRENASCI-B29-Supplements-v0.1.0.zip` | [B29 release](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/latest) | Select this ZIP in the B29 GUI for localized data, templates and artwork. See [NOTICE](NOTICE.md). |
+| `BH-LOCRENASCI-Builder-Base-Windows-x64.zip` | [Builder release](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/latest) | Extract and run `构建器.exe`. V0.2.0 uses [1.1.1](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/tag/v1.1.1) or a compatible version. |
+| `BH2019-LOCRENASCI-B29-Builder-Main-v0.2.0.zip` | [B29 release](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/latest) | Import the main ZIP for the GUI, server, patches and rules. |
+| `BH2019-LOCRENASCI-B29-Supplements-v0.1.0.zip` | [B29 V0.1.0](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/tag/v0.1.0) | Select this ZIP in the B29 GUI for localized data, templates and artwork. See [NOTICE](NOTICE.md). |
 | `SHA256SUMS.txt` | Each release page | Verify each ZIP against its release. Main and supplement versions can differ. Reuse the supplement if its hash matches. |
 | `client-resources.zip` | Generated locally | Import on the phone with the APK from the same build. |
 
@@ -114,7 +116,7 @@ The [universal Windows builder](https://github.com/ClearwSea/BH-LOCRENASCI-Build
 
 | Required input | Purpose |
 | --- | --- |
-| **1. JP V2.9 APK** | `com.miHoYo.bh3rdJP.apk` supplies the Android client and 32-bit ARM native libraries. |
+| **1. JP V2.9 APK** | `com.miHoYo.bh3rdJP.apk` supplies the Android client and 32-bit ARM and x86 native libraries. |
 | **2. JP 190 OBB** | Use the original `main.190.com.miHoYo.bh3rdJP.obb` expansion file without extracting it. |
 | **3. CN V2.9 resource directory** | Select `com.miHoYo.enterprise.NGHSoD/files`. Preserve `Data/data`, `Resources`, `StreamingAsb` and `assets` for tables, art and media. |
 | **4. Supplemental ZIP** | Select the matching ZIP under **B29 补充包** for localization, templates and images. See [NOTICE](NOTICE.md). |
@@ -125,11 +127,12 @@ Supply the first three inputs yourself. See [client references](#clients). You c
 
 | Build target | CLI argument | APK output |
 | --- | --- | --- |
-| A32 phone (`armeabi-v7a`) | Fixed target, no architecture option required | `BH2019-LOCRENASCI-B29-v0.1.0-A32.apk` |
+| A32 phone (`armeabi-v7a`) | 32-bit ARM support | `BH2019-LOCRENASCI-B29-v0.2.0-A32.apk` |
+| X86 emulator (`x86`) | 32-bit x86 support | `BH2019-LOCRENASCI-B29-v0.2.0-X86.apk` |
 
-B29 provides **A32 only**. ARM64 and x86 builds are unavailable. Select the four inputs and **输出目录**, then click **开始构建**. Paste long paths directly into the fields. Use **打开输出目录** to open the result or **复制输出路径** to copy the path into Explorer.
+Both APKs are built together. There is no native 64-bit build. Select the four inputs and **输出目录**, then click **开始构建**. Paste long paths directly into the fields. Use **打开输出目录** to open the result or **复制输出路径** to copy the path into Explorer.
 
-Keep `client-resources.zip` (OBB and resources) and `receipt.json` (signing certificate information and file digests) alongside the APK in `B29-v0.1.0-A32/`.
+Keep `client-resources.zip` (OBB and resources) and `receipt.json` (signing certificate information and file digests) alongside both APKs in `B29-v0.2.0/`.
 
 For command-line builds, open PowerShell at the repository root. Set `$base` to the base directory, `$main` to the main ZIP, `$jp`, `$obb`, `$cn` and `$sup` to the four inputs above, and `$out` to a new empty output directory.
 
@@ -143,10 +146,12 @@ The first step checks the release files against the source and prepares `build/r
 
 ### Install and update
 
-1. Use Android 7.0 or later with **32-bit ARM** support. A 64-bit-only system cannot run this APK directly. Transfer the APK and the **same-build** `client-resources.zip` to the phone.
-2. Install the APK, open **崩坏3·2019 独立版** and check the launcher version (`B29-V0.1.0`). If installation fails, check architecture and signing compatibility before uninstalling or clearing data.
+1. Use Android 7.0 or later with 32-bit ARM (A32) or 32-bit x86 (X86) support. Transfer the matching APK and the shared `client-resources.zip` from the same build to the device.
+2. Install the APK, open **崩坏3·2019 独立版** and check the launcher version (`B29-V0.2.0 [A32]` or `B29-V0.2.0 [X86]`). If installation fails, check architecture and signing compatibility before uninstalling or clearing data.
 3. Import `client-resources.zip` in the launcher. Wait for completion. You do not need to extract it or copy the OBB separately.
 4. Use **存档编辑** to create a starter or max-level save or import a compatible save. Check the selected save and start the game. Read and respond to the user agreement if prompted.
+
+For V0.2.0, reuse the V0.1.0 supplement. Allow an extra 300 MB on the device for voice processing. If you return to V0.1.0, back up your save and reimport the original resource ZIP.
 5. For import errors, long paths and sign-in issues, see [known limitations](docs/KNOWN_ISSUES.md).
 
 <a id="source"></a>
@@ -173,11 +178,13 @@ The first step checks the release files against the source and prepares `build/r
 <details>
 <summary>📱 Tested devices</summary>
 
-Device information is provided for reproduction. Cumulative tests covered clean installation, resource import, starter and max-level saves, in-place updates, existing saves, notices, sign-in, supplies and both Abyss modes. The final device smoke test reached the bridge with an existing save. The subsequent release cleanup was verified on desktop. Coverage varies by device and game mode.
+The V0.2.0 builds reached the bridge and displayed the update notice on an Android 12 phone and an Android 14 emulator using existing resources. Earlier tests covered Android 9, clean installation, resource import, both save types, sign-in, supplies and both Abyss modes. Coverage varies by build and device.
 
 | Device | System | Target |
 | --- | --- | --- |
 | OPPO PDRM00 (Snapdragon 865, 8 GB) | Android 12 | A32 phone |
+| LDPlayer 14.0.29.0 | Android 14 | X86 |
+| LDPlayer 9.5.39.0 | Android 9 | X86, earlier test build |
 
 </details>
 

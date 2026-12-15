@@ -278,7 +278,7 @@ class Lv80WireTests(unittest.TestCase):
                     for tag,value in ((3,80),(6,1000000),(7,160)): self.assertIn((tag,0,value),fields)
                     c.sendall(frame29.pack(41,s.field(1,0))); rsp=recv_packet(c); self.assertEqual(rsp['header']['cmd'],42)
                     fields=raw_fields(bytes.fromhex(rsp['body_hex'])); stages=[raw_fields(v) for tag,wire,v in fields if (tag,wire)==(2,2)]
-                    self.assertEqual(stages, [[(1,0,i),(2,0,1)] for i in range(10101,10116)] +
+                    self.assertEqual(stages, [[(1,0,i),(2,0,1),(16,0,1)] for i in range(10101,10116)] +
                                      [[(1,0,i),(2,0,0)] for i in (10116,10201,10801,10901,11001,11101,214601)] +
                                      [[(1,0,10998),(2,0,0),(3,0,0),(4,0,0),(16,0,0)]])
                     c.sendall(frame29.pack(112,b'')); rsp=recv_packet(c)

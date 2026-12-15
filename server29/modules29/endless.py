@@ -5,9 +5,9 @@ from functools import lru_cache
 import hashlib
 import json
 from pathlib import Path
-from random import Random
 import time
 
+from modules29 import abyss_rivals as rivals, abyss_rules as rules, abyss_war as war
 from modules29 import local_modes, missions_mail
 
 _FIXTURES = Path(__file__).resolve().parent.parent / 'fixtures'
@@ -76,12 +76,54 @@ def _period_window(now=None):
     return t - 3600, t + 3 * 86400
 
 
+def ranking(uid, value, stamp, rows):
+    entries = [(-points, when, actor) for actor, _, points, when in rows]
+    entries.append((-value, stamp, uid))
+    return {actor: rank for rank, (_, _, actor) in enumerate(sorted(entries), 1)}
+
+
+def settle_season(state, rt, group, groups, default, mode, opponents):
+    level = group['groupLevel']
+    key, clock = ('progress', 'progress_time') if mode == 1 else ('score', 'score_time')
+    value = rt.get(key, 0)
+    # Older snapshots sometimes contain only a high-water mark.
+    if not value and not rt.get('bombed_num') and not rt.get('invasions'):
+        value = rt['max_' + key]
+    uid = int(state['uid'])
+    rank = ranking(uid, value, rt.get(clock, rt['end']),
+                   opponents(uid, rt, group, rt['end']))[uid]
+    old = state.get('endless_runtime', {})
+    chosen = old.get('previous_mode', mode)
+    if mode == 2 and old.get('begin') == rt['begin']:
+        chosen = old.get('current_mode') or old.get('last_mode') or old.get('select_type', mode)
+    delta = 1 if rank <= group['promoteRank'] else -1 if rank >= group['demoteRank'] else 0
+    if groups.get(level + delta, {}).get('playerGroup') != group['playerGroup'] or chosen != mode:
+        delta = 0
+    target = level + delta if group['playerGroup'] == default['playerGroup'] else default['groupLevel']
+    field = {1: 'promoteRewardID', 0: 'normalRewardID', -1: 'demoteRewardID'}[delta]
+    rid = group.get(field)
+    if mode == 1 and delta == 1 and not rid:
+        # EndlessGroup.prototeRewardID was misspelled in the source table.
+        # Its nonzero promotion IDs match OWEndlessGroup in all nine tiers.
+        from modules29 import ow_endless
+        rid = ow_endless.GROUPS_BY_LEVEL[level]['promoteRewardID']
+    rid = rid or group['normalRewardID']
+    rt['last_reward'] = dict(begin_time=rt['begin'], group_level=level, rank=rank,
+                             progress_or_score=value, reward_type=2-delta,
+                             reward_id=rid, cur_group_level=target)
+    if chosen == mode and rt['begin'] > state.get('abyss_paid_period', 0):
+        # Queue only the selected side. A later empty week must not erase an unpaid win.
+        state.setdefault('abyss_payouts', {}).setdefault(str(rt['begin']), [mode, rid])
+    return target
+
+
 def _ensure_runtime(state: dict, now: int | None = None):
     now = int(time.time()) if now is None else int(now)
     level = int(state['main']['level'])
     default_group = _default_group_for_level(level)
     if default_group is None:
         return None, None, now
+    now = rivals.effective_time(state.get('endless_runtime', {}), now)
     begin, end = _period_window(now)
     rt = state.setdefault('endless_runtime', {})
     if rt.get('begin') != begin or rt.get('end') != end:
@@ -97,26 +139,22 @@ def _ensure_runtime(state: dict, now: int | None = None):
             prev_group = GROUPS_BY_LEVEL.get(int(rt.get('group', 0)))
             if prev_group is None:
                 raise ValueError('invalid saved endless group for previous reward')
-            rt['last_reward'] = {
-                'begin_time': int(rt['begin']),
-                'group_level': int(prev_group['groupLevel']),
-                'rank': 1,
-                'progress_or_score': int(rt.get('max_progress', 0)),
-                'reward_type': 1,
-                'reward_id': int(prev_group.get('normalRewardID', 0)),
-                'cur_group_level': int(prev_group['groupLevel']),
-            }
+            advance_roster(int(state['uid']), rt, prev_group, rt['end'])
+            war.settle(state, rt, rt['end'])
+            prev_group_lv = settle_season(
+                state, rt, prev_group, GROUPS_BY_LEVEL, default_group, 1, _endless_opponents)
         else:
-            # An empty period has no settlement. Never report an older season again.
             rt.pop('last_reward', None)
-        prev_group_lv = int(rt.get('group', default_group['groupLevel']))
+            prev_group_lv = int(rt.get('group', default_group['groupLevel']))
         prev_group = GROUPS_BY_LEVEL.get(prev_group_lv)
         if prev_group is None or prev_group['playerGroup'] != default_group['playerGroup']:
             prev_group_lv = int(default_group['groupLevel'])
+        rivals.reset(rt, True)
         rt['begin'] = begin
         rt['end'] = end
         rt['group'] = prev_group_lv
         rt.setdefault('sin_type', 1)
+        rt.pop('best_seconds', None)
         rt['progress'] = 0
         rt['max_progress'] = 0
         rt['progress_time'] = begin
@@ -125,20 +163,24 @@ def _ensure_runtime(state: dict, now: int | None = None):
         rt['hp'] = []
         rt['active'] = None
         rt['last_end'] = None
-        rt.setdefault('items', {})
+        rt['items'] = {}
+        rt.pop('supply_version', None)
         rt.setdefault('select_type', 1)
     group = GROUPS_BY_LEVEL.get(int(rt.get('group', default_group['groupLevel'])))
     if group is None:
         raise ValueError('invalid saved endless group')
     # Repair old empty wrong-bracket saves without changing an active season.
     activity = ('progress', 'max_progress', 'reward_progress', 'claimed_floors',
-                'hp', 'active', 'last_end', 'items')
+                'hp', 'active', 'last_end')
     if (group['playerGroup'] != default_group['playerGroup']
             and not any(rt.get(k) for k in activity)):
         group = default_group
     rt['group'] = int(group['groupLevel'])
     if int(rt.get('sin_type', 1)) not in VALID_SIN_TYPES:
         rt['sin_type'] = 1
+    rt['world_time'] = now
+    advance_roster(int(state['uid']), rt, group, now)
+    war.settle(state, rt, now)
     _tick_hp_recovery(rt, now)
     return rt, group, now
 
@@ -178,44 +220,99 @@ def _bot_seed(*parts) -> int:
     return int(hashlib.sha256(':'.join(str(p) for p in parts).encode('utf-8')).hexdigest()[:12], 16)
 
 
-def _endless_opponents(uid: int, rt: dict, group: dict, now: int):
-    begin, end = int(rt['begin']), int(rt['end'])
-    group_id = int(group['groupLevel'])
-    floors = max(1, int(group.get('maxLevel', 15)))
-    # Top infinite bracket (groupHardLevel == 7, groupLevel 35 in 2.9):
-    # top 3 leaders are permanently locked at max floor with progress_time < begin
-    # so the player can never surpass ranks 1-3.
-    infinite = int(group.get('groupHardLevel', 0)) == 7
-    legacy_group = 7 if infinite else group_id
-    names = Random(_bot_seed(uid, begin, legacy_group, 'names')).sample(_endless_bot_names(), 19)
-    if infinite:
-        names[:3] = _INFINITE_LEADERS
-    span = max(1, end - begin)
-    fraction = min(1.0, max(0.0, (now - begin) / span))
-    for index, name in enumerate(names):
-        if infinite and index < 3:
-            progress, progress_time = floors, begin - 3 + index
-        else:
-            rng = Random(_bot_seed(begin, legacy_group, uid, index))
-            goal = rng.randint(4, floors)
-            pace = min(1.0, fraction / rng.uniform(0.35, 0.95))
-            progress = int(goal * pace)
-            progress_time = begin + int(span * min(fraction, 0.9))
-        yield 900000000 + index, name, progress, progress_time
+def advance_roster(uid, rt, group, now):
+    key = [uid, rt['begin'], 1, group['groupLevel']]
+    if rt.get('bot_group') != key:
+        if 'bot_group' in rt:
+            for field in ('turn', 'retry_at', 'decision_at', 'best_seconds'):
+                rt.pop(field, None)
+            rt.update(bots=[], traps={}, bombs=[], wars=[], cooldowns={})
+        rt['bot_group'] = key
+    rt['floor_cap'] = group['maxLevel']
+    for field in ('effects', 'wars', 'bombs'):
+        rt.setdefault(field, [])
+    for field in ('cooldowns', 'traps', 'items'):
+        rt.setdefault(field, {})
+    rt.setdefault('interaction_time', 0)
+    rt.setdefault('hidden_until', 0)
+    if not rt.get('supply_version'):
+        for item in rules.USABLE:
+            rt['items'].setdefault(str(item), 1)
+            for bot in rt.get('bots', []):
+                bot['items'].setdefault(str(item), 1)
+        rt['supply_version'] = 1
+    rt['effects'] = [fx for fx in rt['effects'] if not fx['expire_time'] or fx['expire_time'] > now]
+    catalog = dict(bot_names=_endless_bot_names(), floors=rt['floor_cap'],
+                   item_ids=rules.USABLE)
+    rivals.advance({'uid': uid}, rt, now, catalog, _INFINITE_LEADERS, rt.get('best_seconds'))
+
+
+def _endless_opponents(uid, rt, group, now):
+    if group['groupLevel'] != rt['group']:
+        rt = dict(group=group['groupLevel'], begin=rt['begin'], end=rt['end'], bots=[])
+    advance_roster(uid, rt, group, now)
+    for bot in rt['bots']:
+        yield bot['uid'], bot['nickname'], bot['progress'], bot['progress_time']
+
+
+def ranks(state, rt):
+    return ranking(state['uid'], rt['progress'], rt['progress_time'],
+                   ((b['uid'], b['nickname'], b['progress'], b['progress_time']) for b in rt['bots']))
+
+
+def heartbeat(save, session, now):
+    with save.lock:
+        state = deepcopy(save.reload())
+        rt = state.get('endless_runtime', {})
+        if rt.get('current_mode') == 2:
+            from modules29 import ow_endless
+            return ow_endless.heartbeat(save, state, rt, session, now)
+        if rt.get('current_mode') != 1 or not rt.get('max_progress'):
+            return
+        if rivals.sample(rt, session, now):
+            rt, group, now = _ensure_runtime(state, now)
+            if group:
+                war.act(state, rt, now, ranks(state, rt))
+                _replace_state(save, state)
+
+
+def _actor_wire(uid, actor, rt, codec):
+    return (codec.field(1, uid) + codec.field(2, actor['progress'])
+            + codec.field(3, actor['progress_time'])
+            + war.encode_activity(rt, uid, actor, rt['world_time'], codec)
+            + codec.field(6, actor['max_progress'])
+            + codec.field(10, actor.get('reward_progress', 0)))
+
+
+def changes(save, codec, previous, inventory=False):
+    with save.lock:
+        state = save.reload()
+        rt = state.get('endless_runtime', {})
+        if not rt.get('bots') or rt.get('current_mode') == 2:
+            return ()
+        packets = []
+        if inventory:
+            packets.append((152, war.inventory(rt, codec, 1), None))
+        n = rt.get('war_sequence', 0) - previous
+        if n > 0:
+            events = rt['wars'][-n:]
+            actors = war.actors(state, rt)
+            for uid in sorted({i for w in events for i in (w['uid'], w['target_uid'])}):
+                if uid in actors:
+                    packets.append((151, codec.field(1, _actor_wire(uid, actors[uid], rt, codec)), None))
+            for w in events:
+                packets.append((153, codec.field(1, war.encode_report(w, codec)), None))
+        return tuple(packets)
 
 
 def _encode_bots(uid: int, rt: dict, group: dict, now: int, player_level: int, codec, player_tag: int, brief_tag: int) -> bytes:
     out = bytearray()
-    for bot_uid, name, prog, ptime in _endless_opponents(uid, rt, group, now):
-        p = (
-            codec.field(1, bot_uid)
-            + codec.field(2, prog)
-            + codec.field(3, ptime)
-            + codec.field(5, 0)
-            + codec.field(6, prog)
-            + codec.field(9, 0)
-            + codec.field(10, 0)
-        )
+    if group['groupLevel'] != rt['group']:
+        rt = dict(group=group['groupLevel'], begin=rt['begin'], end=rt['end'], bots=[], world_time=now)
+    advance_roster(uid, rt, group, now)
+    for bot in rt['bots']:
+        bot_uid, name = bot['uid'], bot['nickname']
+        p = _actor_wire(bot_uid, bot, rt, codec)
         b = (
             codec.field(1, bot_uid)
             + codec.field(2, name)
@@ -293,6 +390,38 @@ def denied(state, cmd, body, codec):
     return bool(current and mode and mode != current)
 
 
+def _pay_pending(state, rt, ow_rt, codec, catalog):
+    from modules29 import ow_endless
+    for period, (side, rid) in list(state.get('abyss_payouts', {}).items()):
+        target = rt if side == 1 else ow_rt
+        reward = REWARDS.get(str(rid)) or ow_endless.REWARDS.get(str(rid))
+        if reward is None:
+            return False
+        try:
+            state.setdefault("materials", [])
+            # MedalData.timeType=2, during=10080 minutes, counted from settlement.
+            medals = {101030, 101031, 101032}
+            items = reward['items']
+            regular = [item for item in items if item['id'] not in medals]
+            wire = _grant_catalog_reward(state, dict(reward, items=regular), catalog, codec)
+            for item in items:
+                if item['id'] in medals:
+                    until = _period_window(int(period))[1] + 10080 * 60
+                    expiries = state.setdefault('abyss_medals', {})
+                    key = str(item['id'])
+                    expiries[key] = max(expiries.get(key, 0), until)
+                    wire += codec.field(7, codec.field(1, item['id']) + codec.field(2, 1)
+                                        + codec.field(3, item['num']))
+        except ValueError:
+            return False
+        record = target.get('last_reward', {})
+        if str(record.get('begin_time')) == period:
+            record['delivery'] = wire.hex()
+        state['abyss_paid_period'] = int(period)
+        del state['abyss_payouts'][period]
+    return True
+
+
 def status(save, body, codec, catalog):
     """GetEndlessStatusReq (1264) -> GetEndlessStatusRsp (1265)."""
     from modules29 import ow_endless
@@ -302,6 +431,9 @@ def status(save, body, codec, catalog):
         if rt is None:
             return 1265, codec.field(1, 0) + codec.field(3, 0), 0
         ow_entry = ow_endless.status_entry(state, codec, now)
+        # The JP client may only query status, without asking for packet 145.
+        if not _pay_pending(state, rt, state['ow_endless_runtime'], codec, catalog):
+            return 1265, codec.field(1, 1), 1
         _replace_state(save, state)
     entry = (
         codec.field(1, 1)
@@ -347,16 +479,7 @@ def select_type(save, body, codec, catalog):
 
 
 def _self_player(uid, rt, codec):
-    # Both 140 and 151 must carry the same progress and claimed threshold.
-    return (
-        codec.field(1, uid)
-        + codec.field(2, int(rt['progress']))
-        + codec.field(3, int(rt['progress_time']))
-        + codec.field(5, 0)
-        + codec.field(6, int(rt['max_progress']))
-        + codec.field(9, 0)
-        + codec.field(10, int(rt.get('reward_progress', 0)))
-    )
+    return _actor_wire(uid, rt, rt, codec)
 
 
 def player_update(save, codec):
@@ -382,10 +505,12 @@ def data(save, body, codec, catalog):
     top_id = int(top['groupLevel'])
     top_count = 20 if top_id == int(rt['group']) else 19
     temp = _temperature(rt, group)
-    items_bytes = b''.join(
-        codec.field(9, codec.field(1, int(iid)) + codec.field(2, int(num)))
-        for iid, num in rt.get('items', {}).items() if int(num) > 0
-    )
+    items_bytes = war.inventory(rt, codec, 9)
+    for target, until in rt['cooldowns'].items():
+        if until > now:
+            items_bytes += codec.field(10, codec.field(1, int(target)) + codec.field(2, until))
+    for w in rt['wars']:
+        items_bytes += codec.field(11, war.encode_report(w, codec))
     payload = (
         codec.field(1, 0)
         + codec.field(2, int(group['playerGroup']))
@@ -405,8 +530,8 @@ def data(save, body, codec, catalog):
         + codec.field(19, top_count)
         + codec.field(20, 0)
         + codec.field(21, int(rt['sin_type']))
-        + codec.field(22, 0)
-        + codec.field(23, 0)
+        + codec.field(22, rt.get('burst_bomb_num', 0))
+        + codec.field(23, rt.get('bombed_num', 0))
         + codec.field(25, int(main['level']))
         + codec.field(26, temp)
     )
@@ -420,11 +545,13 @@ def top_group(save, body, codec, catalog):
         rt, group, now = _ensure_runtime(state)
         if rt is None:
             return 220, codec.field(1, 1), 1
+        _replace_state(save, state)
     top = _top_group_for_player_group(int(group['playerGroup'])) or group
     temp = _temperature(rt, top)
     payload = (
         codec.field(1, 0)
         + _encode_bots(int(state['uid']), rt, top, now, int(state['main']['level']), codec, 2, 3)
+        + (b''.join(codec.field(4, war.encode_report(w, codec)) for w in rt['wars']) if top == group else b'')
         + codec.field(5, temp)
     )
     return 220, payload, 0
@@ -437,31 +564,45 @@ def begin(save, body, codec, catalog):
     team = [int(v) for v in codec.numeric_list(req, 1) if int(v) > 0]
     with save.lock:
         state = deepcopy(save.reload())
-        rt, group, _ = _ensure_runtime(state)
+        rt, group, now = _ensure_runtime(state)
         if rt is None:
             return 142, codec.field(1, 1), 1
         owned = {int(a['id']) for a in state.get('avatars', []) if a.get('star', 0)}
         if dispatch_jobs.unavailable(state, team) or not 1 <= len(team) <= 3 or len(set(team)) != len(team) or not set(team) <= owned:
             return 142, codec.field(1, 1), 1
-        if int(rt['progress']) >= int(group['maxLevel']):
-            return 142, codec.field(1, 1), 1
         if any(int(r['avatar_id']) in team and r.get('is_die') for r in rt.get('hp', [])):
             return 142, codec.field(1, 1), 1
-        rt['active'] = {'team': team, 'floor': int(rt['progress']) + 1}
+        active = rt.get('active')
+        if active:
+            if active.get('team') != team:
+                return 142, codec.field(1, 1), 1
+            if active.get('begin_wire'):
+                return 142, bytes.fromhex(active['begin_wire']), 0
+        floor = min(group['maxLevel'], rt['progress'] + 1)
+        buffs = [fx['item_id'] for fx in rt['effects']]
+        if rt['progress'] < group['maxLevel']:
+            trap = war.player_trap(rt, state['uid'], floor, now)
+            if trap and rules.RESIST not in buffs:
+                buffs.append(trap)
+        rt['active'] = {'team': team, 'floor': floor}
+        rt['effects'] = [fx for fx in rt['effects'] if fx['item_id'] not in rules.SINGLE_USE]
+        temp = _temperature(rt, group)
+        payload = (
+            codec.field(1, 0)
+            + codec.field(2, floor-1)
+            + codec.field(3, int(rt['group']))
+            + war.drop(rt, floor, codec)
+            + b''.join(codec.field(5, item) for item in buffs)
+            + codec.field(6, 0)
+            + codec.field(7, int(rt['max_progress']))
+            + codec.field(8, 0)
+            + codec.field(9, 0)
+            + codec.field(10, 0)
+            + codec.field(11, int(rt['sin_type']))
+            + codec.field(13, max(1, temp // 1000))
+        )
+        rt['active']['begin_wire'] = payload.hex()
         _replace_state(save, state)
-    temp = _temperature(rt, group)
-    payload = (
-        codec.field(1, 0)
-        + codec.field(2, int(rt['progress']))
-        + codec.field(3, int(rt['group']))
-        + codec.field(6, 0)
-        + codec.field(7, int(rt['max_progress']))
-        + codec.field(8, 0)
-        + codec.field(9, 0)
-        + codec.field(10, 0)
-        + codec.field(11, int(rt['sin_type']))
-        + codec.field(13, max(1, temp // 1000))
-    )
     return 142, payload, 0
 
 
@@ -493,7 +634,8 @@ def end(save, body, codec, catalog):
             if isinstance(last, dict) and last.get('digest') == digest:
                 return 144, bytes.fromhex(last['response']), 0
             return 144, codec.field(1, 1), 1
-        if status_val not in (1, 2, 3, 4):
+        if (status_val not in (1, 2, 3, 4) or len({row['avatar_id'] for row in hps}) != len(hps)
+                or ('team' in active and any(row['avatar_id'] not in active['team'] for row in hps))):
             return 144, codec.field(1, 1), 1
         saved_hp = {int(r['avatar_id']): r for r in rt.get('hp', [])}
         for row in hps:
@@ -503,13 +645,24 @@ def end(save, body, codec, catalog):
             row['next_recover_time'] = now + _RECOVERY_INTERVAL if row['hp_percent'] < 100 else 0
             saved_hp[aid] = row
         rt['hp'] = list(saved_hp.values())
+        drops = b''
         if status_val == 1:
+            war.settle(state, rt, now, victory=True)
             from modules29 import story_missions
-            story_missions.record_event(state, 350)
-            floor = int(active['floor'])
+            floor = max(1, int(active['floor']) - active.get('lost', 0))
+            if floor > rt['progress']:
+                story_missions.record_event(state, 350)
             rt['progress'] = min(floor, int(group['maxLevel']))
             rt['max_progress'] = max(int(rt.get('max_progress', 0)), rt['progress'])
-            rt['progress_time'] = now
+            if floor == group['maxLevel'] and 0 < pass_time < rt['end'] - rt['begin']:
+                rt['best_seconds'] = min(pass_time, rt.get('best_seconds', pass_time))
+            rt['progress_time'] = (rt['begin'] + rt['best_seconds']
+                                   if floor == group['maxLevel'] and rt.get('best_seconds') else now)
+            if floor == group['maxLevel']:
+                rules.grant_summit(rt, now)
+            for effect in rt['effects']:
+                effect['effect_times'] -= 1
+            rt['effects'] = [fx for fx in rt['effects'] if fx['effect_times'] > 0]
             claimed = rt.setdefault('claimed_floors', [])
             if floor not in claimed:
                 coin = 1000 * int(group['playerGroup'])
@@ -518,11 +671,15 @@ def end(save, body, codec, catalog):
                     missions_mail.grant_earned(state, {'scoin': coin, 'hcoin': crystal}, catalog, codec)
                 except ValueError:
                     return 144, codec.field(1, 1), 1
+                drops = war.drop(rt, floor, codec)
+                item = str(rules.drop_id({'item_ids': rules.USABLE}, floor))
+                rt['items'][item] = rt['items'].get(item, 0) + 1
                 claimed.append(floor)
         response = (
             codec.field(1, 0)
             + codec.field(2, int(rt['progress']))
             + codec.field(3, status_val)
+            + drops
             + codec.field(5, int(rt['group']))
             + codec.field(6, pass_time)
             + codec.field(7, 0)
@@ -581,6 +738,8 @@ def last_reward(save, body, codec, catalog):
             return 146, codec.field(1, 1), 1
         sel = int(rt.get('previous_mode', rt.get('select_type', 1)))
         ow_rt, _, _ = ow_endless._ensure_runtime(state, now)
+        if not _pay_pending(state, rt, ow_rt, codec, catalog):
+            return 146, codec.field(1, 1), 1
         _replace_state(save, state)
     if sel == 2:
         lr, etype = (ow_rt or {}).get('last_reward'), 2
@@ -596,6 +755,7 @@ def last_reward(save, body, codec, catalog):
         + codec.field(5, int(lr.get('progress_or_score', 0)))
         + codec.field(6, int(lr.get('reward_type', 1)))
         + codec.field(7, int(lr.get('reward_id', 0)))
+        + (codec.field(8, bytes.fromhex(lr['delivery'])) if lr.get('delivery') else b'')
         + codec.field(9, int(lr.get('cur_group_level', 0)))
         + codec.field(10, etype)
     )
@@ -605,25 +765,25 @@ def last_reward(save, body, codec, catalog):
 def use_item(save, body, codec, catalog):
     """UseEndlessItemReq (147) -> UseEndlessItemRsp (148)."""
     req = codec.decode(body)
-    item_id = int(req.get(1, [0])[0]) if 1 in req and req[1] else 0
-    target_uid = int(req.get(2, [0])[0]) if 2 in req and req[2] else 0
+    item_id = req.get(1, [0])[0]
+    target_uid = req.get(2, [0])[0]
+    if type(item_id) is not int or type(target_uid) is not int:
+        return 148, codec.field(1, 1), 1
     with save.lock:
         state = deepcopy(save.reload())
-        rt, _, _ = _ensure_runtime(state)
-        if rt is None:
+        rt, _, now = _ensure_runtime(state)
+        if rt is None or rt.get('current_mode') == 2:
             return 148, codec.field(1, 1), 1
-        items = rt.setdefault('items', {})
-        key = str(item_id)
-        if int(items.get(key, 0)) > 0:
-            items[key] = int(items[key]) - 1
-            if items[key] <= 0:
-                items.pop(key, None)
-            _replace_state(save, state)
-        group_lv = int(rt['group'])
+        result = war.use(state, rt, ranks(state, rt), item_id, target_uid, now)
+        if result is None:
+            return 148, codec.field(1, 1), 1
+        target_uid, frozen = result
+        group_lv = rt['group']
+        _replace_state(save, state)
     payload = (
         codec.field(1, 0)
         + codec.field(2, target_uid)
-        + codec.field(3, 0)
+        + codec.field(3, frozen)
         + codec.field(4, item_id)
         + codec.field(5, group_lv)
     )
@@ -710,6 +870,7 @@ def gm_describe(state: dict) -> dict:
         'temperature': _temperature(rt, group) // 1000,
         'temperature_override': rt.get('hard_level_override'),
         'current_mode': rt.get('current_mode', 0),
+        'interaction_mode': war.mode_for(rt),
         'reselect_pending': bool(rt.get('reselect_pending')),
         'in_battle': _in_battle(snap, rt),
         'reward_progress': int(rt.get('reward_progress', 0)),
@@ -725,13 +886,21 @@ def gm_apply(state: dict, option: str, value) -> None:
     rt, group, _ = _ensure_runtime(state)
     if rt is None or group is None:
         raise ValueError('endless unavailable for captain level')
-    if option == 'endless_reselect':
+    if option == 'endless_interaction':
+        if value not in ('standard', 'light', 'peace'):
+            raise ValueError('无效的深渊互动设置')
+        if _in_battle(state, rt):
+            raise ValueError('请先退出深渊战斗')
+        rt['interaction_mode'] = value
+    elif option == 'endless_reselect':
         if type(value) is not int or value != rt['begin']:
             raise ValueError('深渊已换期，请刷新后重试')
         if _in_battle(state, rt):
             raise ValueError('请先退出深渊战斗')
         if rt.get('current_mode') not in (1, 2):
             raise ValueError('本期已可选择，请进入深渊')
+        rt.pop('sample_session', None)
+        rt.pop('sample_at', None)
         rt['last_mode'] = rt['current_mode']
         rt['current_mode'] = 0
         rt['reselect_pending'] = True
@@ -743,6 +912,8 @@ def gm_apply(state: dict, option: str, value) -> None:
                 raise ValueError('invalid temperature')
             rt['hard_level_override'] = value
     elif option == 'endless_group':
+        if _in_battle(state, rt):
+            raise ValueError('请先退出深渊战斗')
         if (type(value) is not int or value not in GROUPS_BY_LEVEL
                 or GROUPS_BY_LEVEL[value]['playerGroup'] != _default_group_for_level(int(state['main']['level']))['playerGroup']):
             raise ValueError('invalid endless group')
@@ -752,6 +923,8 @@ def gm_apply(state: dict, option: str, value) -> None:
     elif option == 'endless_heal':
         rt['hp'] = []
     elif option == 'endless_reset':
+        rt.update(bombs=[], wars=[], traps={}, effects=[], hidden_until=0, bots=[])
+        rt.pop('best_seconds', None)
         rt['progress'] = 0
         rt['max_progress'] = 0
         rt['reward_progress'] = 0

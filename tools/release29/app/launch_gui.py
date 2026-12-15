@@ -3,7 +3,7 @@ import json,os,queue,sys,threading,tkinter as tk
 from pathlib import Path
 from tkinter import filedialog,ttk,messagebox
 from types import SimpleNamespace
-from build29 import build
+from build29 import build, OUTPUT, VERSION
 
 FIELDS={'apk':('日服 2.9 APK','*.apk'),'obb':('日服 190 OBB','*.obb'),
         'cn':('国服 2.9 资源目录',None),'sup':('B29 补充包','*.zip'),'out':('输出目录',None)}
@@ -15,7 +15,7 @@ class Window:
         self.path=base/'user-data/settings-bh2019.local.json'
         self.events=queue.Queue()
         self.running=False
-        root.title('崩坏3·2019 独立版  |  B29-V0.1.0')
+        root.title(f'崩坏3·2019 独立版  |  B29-V{VERSION}')
         root.geometry('790x510')
         root.minsize(700,490)
         root.configure(bg='#f3f6fb')
@@ -23,7 +23,7 @@ class Window:
         header.pack(fill='x')
         tk.Label(header,text='崩坏3·2019 独立版',fg='white',bg='#142c49',
                  font=('Microsoft YaHei UI',17,'bold')).pack(side='left')
-        tk.Label(header,text='B29-V0.1.0    /    ARMv7 · A32',bg='#142c49',fg='#9adffe').pack(side='right')
+        tk.Label(header,text=f'B29-V{VERSION}    /    A32 + X86',bg='#142c49',fg='#9adffe').pack(side='right')
         body=tk.Frame(root,bg='#f3f6fb',padx=24,pady=12)
         body.pack(fill='both',expand=True)
         body.columnconfigure(1,weight=1)
@@ -41,7 +41,7 @@ class Window:
             ttk.Button(body,text='选择…',command=lambda k=key:self.pick(k)).grid(row=i,column=2)
         self.bar=ttk.Progressbar(body,maximum=5)
         self.bar.grid(row=6,columnspan=3,sticky='ew',pady=(15,8))
-        self.status=tk.StringVar(value='生成 APK 和 client-resources.zip。请保留 user-data 下的本地签名，供日后覆盖安装。')
+        self.status=tk.StringVar(value='一次生成 A32、X86 两份 APK 和共用资源包。请保留 user-data 下的本地签名，供日后覆盖安装。')
         tk.Label(body,textvariable=self.status,bg='#f3f6fb',fg='#23527e',anchor='w',justify='left',
                  wraplength=625).grid(row=7,columnspan=3,sticky='ew')
         self.start=ttk.Button(body,text='开始构建',command=self.submit)
@@ -112,8 +112,8 @@ class Window:
                 self.status.set('构建失败，请检查输入。')
                 messagebox.showerror('构建失败',text)
             else:
-                self.destination=str(Path(text)/'B29-v0.1.0-A32')
-                self.status.set('已完成签名和校验。安装 APK 后，请在启动器导入 client-resources.zip。')
+                self.destination=str(Path(text)/OUTPUT)
+                self.status.set('手机安装 A32，模拟器安装 X86。两端均导入 client-resources.zip。')
                 self.open.configure(state='normal')
                 self.copy.configure(state='normal')
                 self.bar['value']=5

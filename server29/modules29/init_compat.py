@@ -364,7 +364,20 @@ COMMANDS = (
 )
 
 
+def medal_data(save, codec):
+    with save.lock:
+        state = save.reload()
+        now = int(time.time())
+        medals = {int(k): v for k, v in state.get('abyss_medals', {}).items() if v > now}
+        medals.update({mid: 0 for mid in state.get('medals', [])})
+    rows = b''.join(codec.field(2, codec.field(1, mid) + codec.field(2, expiry))
+                    for mid, expiry in sorted(medals.items()))
+    return 550, codec.field(1, 0) + rows + codec.field(3, 1), 0
+
+
 def dispatch(cmd, save, body, codec, note_open, catalog):
+    if cmd == 549:
+        return medal_data(save, codec)
     if cmd == 1502:
         # Silently drop GetLobbyStatReq: returning 1503 GetLobbyStatRsp triggers
         # MonoMPPanel.OnPacket NullReferenceException on WorldMapFeatureContentSelectPageContext.

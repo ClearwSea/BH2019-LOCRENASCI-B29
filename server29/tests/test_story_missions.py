@@ -1,5 +1,6 @@
 """Regression coverage for the 2.9 story, from a fresh save through chapter 2."""
 import hashlib
+import json
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -43,6 +44,107 @@ class StoryMissionsTests(unittest.TestCase):
         self.assertEqual((cmd, rc), (46, 0), sid)
         return body, reply
 
+    def test_old_story_clear_and_partial_repair(self):
+        from modules29 import core_login
+        state = self.save.reload()
+        state['stages'] = [
+            {'id':10101,'progress':1},
+            {'id':10102,'progress':1,'is_done':False},
+            {'id':10103,'progress':0,'is_done':True,'challenge_index_list':[0,1,2]},
+            {'id':214729,'progress':1,'is_done':False},
+        ]
+        self.path.write_text(json.dumps(state), encoding='utf8')
+        self.save = game29.Save(self.path)
+        for sid, expected in ((10101,1),(10102,1),(10103,0)):
+            wire = core_login.stage_data(self.save,self.c.field(1,sid),self.c)[1]
+            self.assertEqual(self.c.decode(self.c.decode(wire)[2][0])[16],[expected])
+        self.save.commit()
+        rows = json.loads(self.path.read_bytes())['stages']
+        self.assertEqual(rows[2]['challenge_index_list'],[0,1,2])
+        self.assertIs(rows[3]['is_done'],False)
+        self.assertIs(rows[1]['is_done'],True)
+
+    def test_chapter_one_solo_and_old_floor(self):
+        for sid in range(10101, 10116):
+            self.complete_stage(sid)
+        s = self.save.reload()
+        self.assertEqual((s['main']['level'], s['main']['exp']), (7, 0))
+        self.assertFalse(s.get('mission_claims'))
+        s['main'].update(level=4, exp=6)
+        s.pop('chapter_one_floor')
+        original = json.dumps(s['stages'])
+        self.save.commit()
+        fixed = self.save.reload()
+        self.assertEqual(fixed['main']['level'], 7)
+        self.assertEqual(json.dumps(fixed['stages']), original)
+        self.complete_stage(10103)
+        self.assertEqual(self.save.reload()['main']['exp'], 6)
+
+    def test_revive_free_paid_retry_and_limits(self):
+        from modules29 import router
+        def revive(flag=0):
+            cmd, raw, rc = router.dispatch(106, self.save, self.c.field(1, flag), self.c, self.catalog)
+            self.assertEqual(cmd, 107)
+            result = self.c.decode(raw)
+            self.assertEqual(result[1], [rc])
+            return rc, result[2][0]
+        self.assertEqual(revive(), (4, 0))
+        state = self.save.reload()
+        state['main'].update(level=80, hcoin=30)
+        self.save.commit()
+        def enter(sid):
+            req = self.c.field(1, sid) + self.c.field(2, 101)
+            self.assertEqual(battle_stage.begin(self.save, req, self.c, self.catalog)[2], 0)
+        enter(10103)
+        self.assertEqual(revive(2), (1, 0))
+        self.assertEqual(revive(1), (1, 0))
+        self.assertEqual(revive(), (0, 1))
+        self.assertEqual(self.save.reload()['main']['hcoin'], 30)
+        self.assertEqual(revive(), (0, 2))
+        self.save = game29.Save(self.path)
+        self.assertEqual(revive(1), (0, 2))
+        self.assertEqual(revive(), (2, 2))
+        self.assertEqual(self.save.reload()['main']['hcoin'], 0)
+        enter(10510)
+        self.assertEqual(revive(), (3, 0))
+        self.save.reload()['main']['hcoin'] = 2
+        self.save.commit()
+        enter(10704)
+        self.assertEqual([revive(), revive(), revive()], [(0, 1), (0, 2), (3, 2)])
+        self.complete_stage(10101)
+        self.assertEqual(revive(), (4, 0))
+
+    def test_legacy_finale_and_chapter_endpoints(self):
+        state = self.save.reload()
+        state['main']['level'] = 80
+        state['mission_claims'] = [10060]
+        state['stages'] = [{'id': 10218, 'progress': 1}, {'id': 10115, 'progress': 0}]
+        self.assertEqual(battle_stage.completed_chapters(state), [2])
+        self.assertNotIn(10062, story_missions.projection(state)[0])
+        state['stages'].append({'id': 10231, 'progress': 1})
+        self.assertEqual(story_missions.projection(state)[0][10062], (3, 1))
+        state['stages'].pop()
+        state['mission_claims'].append(10062)
+        self.assertEqual(story_missions.projection(state)[0][10062], (5, 1))
+
+    def test_legacy_act_rewards(self):
+        c = self.c
+        for act, limits in ((205, (3, 4, 6)), (206, (6, 9, 12))):
+            ids = [s['levelId'] for s in battle_stage.main_catalog()['stages'].values()
+                   if s['difficulty'] == 1 and s['actId'] == act]
+            self.assertEqual(len(ids) * 3, limits[-1])
+            for index, limit in enumerate(limits, 1):
+                req = c.field(1, act) + c.field(2, 1) + c.field(3, index)
+                for stars, rc in ((limit - 1, 3), (limit, 0)):
+                    state = self.save.reload()
+                    state['stages'] = [dict(id=sid, progress=1, challenge_index_list=
+                                            list(range(min(3, stars - 3 * j)))) for j, sid in enumerate(ids)]
+                    self.save.commit()
+                    self.assertEqual(battle_stage.take_act_challenge_reward(
+                        self.save, req, c, self.catalog)[2], rc)
+                self.assertNotEqual(battle_stage.take_act_challenge_reward(
+                    self.save, req, c, self.catalog)[2], 0)
+
     def test_chapter_one_through_two_from_a_fresh_save(self):
         rows, step = self.snapshot()
         self.assertEqual(step, {1: [1], 2: [1]})
@@ -69,6 +171,7 @@ class StoryMissionsTests(unittest.TestCase):
                     self.assertEqual(self.snapshot()[1], {1: [1], 2: [2], 3: [1]})
                     self.assertEqual(self.claim(95302)[2], 0)
 
+        self.assertEqual(self.save.reload()['finished_chapter_list'], [1])
         self.assertGreaterEqual(self.save.reload()['main']['level'], 7)
         self.assertEqual(self.snapshot()[0][10032], (2, 0))
         for sid, mid in ((10201, 10032), (10202, 10034), (10203, 10036)):

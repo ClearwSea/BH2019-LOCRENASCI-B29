@@ -28,6 +28,10 @@
 !/tools/apk/merge_members.py
 /tools/packager29/*
 !/tools/packager29/*.py
+!/tools/packager29/x86_training.S
+!/tools/packager29/x86_training.ld
+!/tools/packager29/x86_damage.S
+!/tools/packager29/x86_damage.ld
 !/tools/packager29/*.lua
 /tools/packager29/*trace*
 /tools/packager29/final_build.py

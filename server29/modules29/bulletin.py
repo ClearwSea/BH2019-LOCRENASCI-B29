@@ -1,7 +1,8 @@
 """JP 2.9 native bulletins and bridge banners, using the B24 layout."""
 import time
 
-CREDIT = '——来自 <color=#00C3FFFF>GITHUB/ClearwSea</color>\n鸣谢 @Hssssssssi、@你为什么不笑，以及各位AI。'
+CREDIT = '——来自 <color=#00C3FFFF>GITHUB/ClearwSea</color>\n鸣谢 @Hssssssssi，以及各位AI。'
+CREDIT_V010 = '——来自 <color=#00C3FFFF>GITHUB/ClearwSea</color>\n鸣谢 @Hssssssssi、@你为什么不笑，以及各位AI。'
 GUIDE = (
     '本游戏所展示内容为个人研究、学习及怀旧记录用途下进行的'
     '<color=#FFD78AFF>非官方本地化恢复版本</color>，版权归属米哈游。\n\n'
@@ -27,7 +28,36 @@ UPDATE = (
     '\n<color=#00C3FFFF>更新提示</color>\n'
     '首次游玩请在启动页导入配套资源包，再新建或选择存档。\n本版本仅支持具备32位运行环境的安卓设备。\n'
     '<color=#FF4040FF>覆盖安装前，请先在启动页导出当前存档并妥善保管。</color>\n\n'
-    '<color=#00C3FFFF>问题反馈</color>\n如遇异常，请提交issue，并尽可能提供游戏包版本、手机型号、操作步骤、使用角色及报错截图；涉及存档的问题，请同时保留并上传出错时的存档，方便复现与排查，感谢。\n\n' + CREDIT
+    '<color=#00C3FFFF>问题反馈</color>\n如遇异常，请提交issue，并尽可能提供游戏包版本、手机型号、操作步骤、使用角色及报错截图；涉及存档的问题，请同时保留并上传出错时的存档，方便复现与排查，感谢。\n\n' + CREDIT_V010
+)
+
+
+UPDATE_V020 = (
+    '<color=#FF4040FF>该公告面向V0.2.0</color>。此版本由独立打包器进行构建，并未同整包进行完善验收，遇见BUG是正常情况，请提交issue反馈\n'
+    '\n'
+    '<color=#00C3FFFF>本次修复与改进</color>\n'
+    '1.\xa0<color=#FF4040FF>新增</color><b>X86架构模拟器支持（实验性）</b>。\n'
+    '目标模拟器版本：\n'
+    '<color=#00C3FFFF>雷电模拟器14.0.29.0（Android 14）</color>\n'
+    '<color=#00C3FFFF>雷电模拟器9.5.39.0（Android 9）</color>\n'
+    '2.\xa0<color=#FF4040FF>尝试</color>在启动时进行<b>兼容性检查</b>，提示是否安装了对应架构的版本。\n'
+    '3.\xa0<color=#FF4040FF>尝试</color>恢复<b>双深渊中的追榜与攻防</b>。\n'
+    '<color=#00C3FFFF>无尽深渊</color>中，模拟舰长会按各自的作息爬层、投弹、拆弹，也有可能向你发起复仇。\n'
+    '<color=#00C3FFFF>迪拉克之海</color>中，模拟舰长会逐层追分、发起或解除干涉。若已被扣分，击败干涉怪可取回相应积分。\n'
+    '可前往<b>GM → 深渊与战场 → 深渊</b>选择标准、轻度或和平。和平模式保留追榜，不再发起新的攻防。\n'
+    '4.\xa0<color=#FF4040FF>尝试</color>修复<b>首登版本 PV 和主线 1-1 开场动画</b>缺失的问题。\n'
+    '5.\xa0<color=#FF4040FF>尝试</color>修复<b>主线关卡问题及战斗复活异常</b>的问题。\n'
+    '普通难度首章通关后，舰长等级最低可达到<color=#00C3FFFF>7级</color>。旧存档按已完成的首章进度补足经验差额。\n'
+    '6.\xa0<color=#FF4040FF>尝试</color>修复<b>部分主线剧情对话没有声音</b>的问题。\n'
+    '选择日语配音时，保留已有日语语音，部分缺失的台词将使用中文配音。\n'
+    '\n'
+    '<color=#00C3FFFF>更新提示</color>\n'
+    '请根据设备选择对应架构的客户端。覆盖安装前，请先在启动页导出当前存档并妥善保管。\n'
+    '\n'
+    '<color=#00C3FFFF>问题反馈</color>\n'
+    '如遇异常，请提交issue，并尽可能提供游戏包版本、手机型号、操作步骤、使用角色及报错截图；涉及存档的问题，请同时保留并上传出错时的存档，方便复现与排查，感谢。\n'
+    '\n'
+    + CREDIT
 )
 
 
@@ -38,9 +68,9 @@ def bulletin(save, body, c, catalog):
         return 138, c.field(1,1), 1
     ids = set(c.numeric_list(req,2))
     whole = kind in (0,1)
-    # Both native tabs have separate read state. Use distinct IDs from the
-    # development placeholder, whose old cached content had no header.
+    # Keep existing read flags. Native tabs put unread rows ahead of weight order.
     rows = [(201910+tab,tab,1000,'V2.9离线版说明','announcement',GUIDE) for tab in (0,1)]
+    rows += [(201930+tab,tab,101,'更新公告V0.2.0','update',UPDATE_V020) for tab in (0,1)]
     rows += [(201920+tab,tab,100,'更新公告V0.1.0','update',UPDATE) for tab in (0,1)]
     rows += [(1,2,100,'2019','bridge1','崩坏3 · 2019'),
              (2,2,90,'GitHub','bridge2','GitHub.com/ClearwSea')]

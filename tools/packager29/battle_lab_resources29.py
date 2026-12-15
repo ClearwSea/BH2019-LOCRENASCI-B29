@@ -117,6 +117,12 @@ def _patch_excel(raw: bytes, UnityPy) -> bytes:
     text_tt['itemList'].append({'ID': TITLE_KEY, 'Text': TITLE_TEXT})
     text_tt['itemList'].append({'ID': DETAIL_KEY, 'Text': DETAIL_TEXT})
     text_obj.save_typetree(text_tt)
+    if __package__:
+        from .story_cg29 import patch_login, patch_act_thresholds
+    else:
+        from story_cg29 import patch_login, patch_act_thresholds
+    patch_login(sf)
+    patch_act_thresholds(sf)
 
     return sf.save()
 
@@ -140,6 +146,12 @@ def _patch_setting(raw: bytes, lua_text: str, UnityPy) -> bytes:
     else:
         from tower_jump29 import patch_tower
     patch_tower(sf)
+    if __package__:
+        from .story_cg29 import patch_opening, patch_auto_levels
+    else:
+        from story_cg29 import patch_opening, patch_auto_levels
+    patch_opening(sf)
+    patch_auto_levels(sf)
     sf.mark_changed()
     return sf.save()
 

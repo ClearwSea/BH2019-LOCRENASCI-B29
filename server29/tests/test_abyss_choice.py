@@ -143,7 +143,8 @@ class AbyssChoice(unittest.TestCase):
         self.assertEqual(self.modes(), [1, 2])
         self.assertEqual(last(), {1:[0]}, 'Empty period must not return an older payout')
         self.assertEqual(last(), {1:[0]})
-        self.assertEqual(save.reload()['materials'], before['materials'])
+        self.assertEqual(before['materials'], [])
+        self.assertEqual(save.reload()['materials'], [{'id': 9001, 'num': 15}])  # one Sea promotion
 
     def test_skip_reserved_period_and_no_stale_claim(self):
         self.assertEqual(self.enter(1), 0)

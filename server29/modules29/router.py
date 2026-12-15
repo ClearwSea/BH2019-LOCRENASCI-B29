@@ -127,6 +127,7 @@ COMMANDS = {
     39: avatar_equip.dress,
     43: battle_stage.begin,
     45: battle_stage.end,
+    106: battle_stage.revive,
     60: battle_stage.drop_display,
     108: battle_stage.reset_enter_times,
     131: battle_stage.inner_data_report,

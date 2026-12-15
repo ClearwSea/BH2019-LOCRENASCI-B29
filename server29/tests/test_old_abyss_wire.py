@@ -47,6 +47,8 @@ class OldAbyssWire(unittest.TestCase):
                     self.assertEqual([early[i][0] for i in (1, 2, 6, 10)], [state['uid'], 2, 2, 0])
                     dead = read(150)
                     self.assertEqual(c.decode(dead[2][0])[4], [1])
+                    inventory = [c.decode(row) for row in read(152)[1]]
+                    self.assertIn({1:[70002], 2:[2]}, inventory)
                     send(141, c.field(1, aid))
                     self.assertEqual(read(142)[1], [1])
                     self.assertEqual(read(150), dead)

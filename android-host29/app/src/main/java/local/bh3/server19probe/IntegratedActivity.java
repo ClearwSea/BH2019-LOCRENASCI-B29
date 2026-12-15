@@ -17,7 +17,7 @@ public class IntegratedActivity extends Activity {
     private SaveEditorScreen editor;
     private Uri resource;
     private boolean saveImported;
-    private boolean ready, busy, bound, running;
+    private boolean badPackage, ready, busy, bound, running;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Messenger replies = new Messenger(new Handler(Looper.getMainLooper(), msg -> {
         if (msg.what == 1) {
@@ -40,7 +40,7 @@ public class IntegratedActivity extends Activity {
             bound = false; running = false; busy = false; controls(); screen.failure("服务端连接已断开。");
         }
     };
-    private void controls() { screen.controls(ready && !busy, busy, true); }
+    private void controls() { screen.controls(ready && !busy, busy, ready || (badPackage && accountFile().isFile())); }
     void unavailable() { screen.status("此功能尚未迁移到 2019 独立宿主。"); }
     @Override public void onCreate(Bundle state) {
         setTheme(android.R.style.Theme_Material_NoActionBar); super.onCreate(state);
@@ -76,9 +76,23 @@ public class IntegratedActivity extends Activity {
             "3.部分联发科天玑，新款海思麒麟处理器机型，如\n" +
             "　　部分采用Mali GPU的新款机型\n" +
             "　　采用Maleoon GPU的机型");
+        AbiCheck.Result result = StartupArchitecture.check(this);
+        badPackage = result == AbiCheck.Result.BAD_PACKAGE;
         screen.render();
         updateChoices();
         controls();
+        if (result != AbiCheck.Result.OK) {
+            if (badPackage) screen.failure("架构检查未通过，请备份存档并核对安装包。");
+            StartupArchitecture.explain(this, result, this::beginNotice,
+                    accountFile().isFile() ? () -> selectSaveFile(true) : null);
+            return;
+        }
+        beginNotice();
+    }
+    private File accountFile() { return new File(getFilesDir(), "save/account.json"); }
+
+    private void beginNotice() {
+        if (badPackage || isFinishing() || isDestroyed()) return;
         String acknowledged = getPreferences(Activity.MODE_PRIVATE).getString(PREF_NOTICE_ACK_VERSION, "");
         if (!LauncherScreen.VERSION.equals(acknowledged)) {
             screen.showMandatoryNotice(() -> {
@@ -121,7 +135,7 @@ public class IntegratedActivity extends Activity {
             saveImported ? "原存档已备份。" : "可导入或导出 2.9 存档（JSON）。");
     }
     private void selectSaveFile(boolean export) {
-        if (!ready || busy) return;
+        if (busy || (!ready && !(badPackage && export && accountFile().isFile()))) return;
         Intent picker = new Intent(export ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE).setType(export ? "application/json" : "*/*");
         if (export) picker.putExtra(Intent.EXTRA_TITLE, "bh3-2019-save.json");
@@ -135,15 +149,23 @@ public class IntegratedActivity extends Activity {
         screen.status("正在" + action + "存档…");
         new Thread(() -> {
             try {
-                EditorClient29 client = new EditorClient29(this);
-                if (export) {
+                if (badPackage && export) {
+                    // Export must still work if the Python host cannot load.
+                    try (InputStream in = new FileInputStream(accountFile());
+                         OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                        if (out == null) throw new IOException("无法打开导出文件");
+                        byte[] buf = new byte[8192];
+                        for (int n; (n = in.read(buf)) != -1;) out.write(buf, 0, n);
+                    }
+                } else if (export) {
+                    EditorClient29 client = new EditorClient29(this);
                     byte[] content = client.exportSave().getBytes(StandardCharsets.UTF_8);
                     try (OutputStream stream = getContentResolver().openOutputStream(uri, "wt")) {
                         if (stream == null) throw new IOException("无法打开导出文件");
                         stream.write(content);
                     }
                 } else {
-                    client.importSave(EditorClient29.readText(getContentResolver().openInputStream(uri)));
+                    new EditorClient29(this).importSave(EditorClient29.readText(getContentResolver().openInputStream(uri)));
                 }
                 main.post(() -> {
                     if (isDestroyed()) return;
@@ -195,7 +217,7 @@ public class IntegratedActivity extends Activity {
         OfflineDisplay.prepare(this);
         Intent game = new Intent();
         game.setClassName(getPackageName(), "com.miHoYo.overridenativeactivity.OverrideNativeActivity");
-        try { startActivity(game); finish(); }
+        try { StartupArchitecture.launch(this); startActivity(game); finish(); }
         catch (ActivityNotFoundException error) { screen.failure("无法打开游戏：游戏组件未合并。"); }
     }
     private void startServer() {

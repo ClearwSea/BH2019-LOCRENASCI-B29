@@ -47,7 +47,9 @@ final class GmBattleTab {
 
     private final class Abyss {
         final LinearLayout view, tierBox;
-        final TextView summary, choice, records, reselect;
+        final TextView summary, choice, records, reselect, modeHint;
+        final TextView[] modes=new TextView[3];
+        final String[] keys={"standard","light","peace"};
         Abyss() {
             view=ui.col();
             LinearLayout card=ui.card(10); ui.weight(view,card,1);
@@ -99,7 +101,20 @@ final class GmBattleTab {
             ui.add(right,choice,-1,24);
             records=ui.label("",11,GmUi.DIM);
             ui.add(right,records,-1,-2);
-            ui.gap(right,10);
+            ui.gap(right,6);
+            ui.add(right,ui.title("模拟舰长互动 · 双深渊共用"),-1,22);
+            LinearLayout row=ui.row();
+            ui.add(right,row,-1,30);
+            String[] labels={"标准","轻度","和平"};
+            for(int i=0;i<keys.length;i++){
+                final String key=keys[i];
+                if(i>0) ui.gap(row,4);
+                modes[i]=ui.button(labels[i],()->gameplay("endless_interaction",key));
+                ui.weight(row,modes[i],1);
+            }
+            modeHint=ui.label("",11,GmUi.DIM);
+            ui.add(right,modeHint,-1,-2);
+            ui.gap(right,8);
             reselect=ui.button("重新选择本期深渊",()->{
                 JSONObject live=data.section("gameplay").optJSONObject("endless");
                 if(live!=null) gameplay("endless_reselect",live.optLong("begin"));
@@ -116,6 +131,8 @@ final class GmBattleTab {
             JSONObject e=g.optJSONObject("endless");
             tierBox.removeAllViews();
             reselect.setEnabled(false);
+            for(TextView b:modes) b.setEnabled(false);
+            modeHint.setText("");
             records.setText("");
             choice.setText("未解锁");
             if(e==null||!e.optBoolean("available")) {
@@ -124,6 +141,15 @@ final class GmBattleTab {
             }
             int selected=e.optInt("current_mode");
             boolean busy=e.optBoolean("in_battle");
+            String mode=e.optString("interaction_mode","standard");
+            for(int i=0;i<modes.length;i++){
+                ui.style(modes[i],keys[i].equals(mode));
+                modes[i].setEnabled(!busy);
+            }
+            modeHint.setText(("peace".equals(mode)?"和平 · 只追榜，不再发起攻防":
+                "light".equals(mode)?"轻度 · 每在线小时至多受袭 1 次，禁用重型炸弹":
+                "标准 · 每在线小时至多受袭 2 次")
+                +"。已有事件仍结算，设置跨期保留。");
             choice.setText(busy?"请先退出战斗":selected==1?"已选 · 无尽深渊":selected==2?"已选 · 迪拉克之海":
                 e.optBoolean("reselect_pending")?"已解锁，等待重选":"等待首次选择");
             reselect.setEnabled(selected!=0&&!busy);
@@ -377,6 +403,7 @@ final class GmBattleTab {
         if("temperature".equals(option)) msg="已应用深渊温度设置";
         else if("endless_group".equals(option)) msg="已切换深渊组别";
         else if("endless_heal".equals(option)) msg="已恢复深渊女武神血量";
+        else if("endless_interaction".equals(option)) msg="已更新双深渊互动设置";
         else if("endless_reselect".equals(option)) msg="本期已解锁，请从挑战页重新进入深渊";
         else if("endless_reset".equals(option)) msg="已重置本期深渊进度";
         else if("current_bosses".equals(option)) msg="已应用本期记忆战场阵容并重置";
