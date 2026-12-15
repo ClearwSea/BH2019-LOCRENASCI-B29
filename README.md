@@ -201,13 +201,13 @@ $py = Join-Path $base 'tools/python/python.exe'
 <details>
 <summary>🔎 客户端参考信息（第三方信息，点击展开）</summary>
 
-本仓库不提供原始游戏客户端和完整游戏资源包。第三方公开信息仅供参考；内容、版本及可用性由原发布者提供，本项目不作保证。 **以下三个链接暂时均指向本仓库首页，仅作占位。**
+本仓库不提供原始游戏客户端和完整游戏资源包。第三方公开信息仅供参考；内容、版本及可用性由原发布者提供，本项目不作保证。以下链接均指向第三方维护的同一 Google 云端硬盘文件夹。
 
 | 参考内容 | 第三方信息 |
 | --- | --- |
-| 日服 Android 2.9（APK） | [外部链接·谨慎使用](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29) |
-| 日服 Android 2.9（190 OBB） | [外部链接·谨慎使用](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29) |
-| 国服 Android 2.9 外置资源目录（files） | [外部链接·谨慎使用](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29) |
+| 日服 Android 2.9（APK） | [外部链接·谨慎使用](https://drive.google.com/drive/folders/1U5uptCrXs0wvHlpjF-bbF88SvTM2kHvV?usp=sharing) |
+| 日服 Android 2.9（190 OBB） | [外部链接·谨慎使用](https://drive.google.com/drive/folders/1U5uptCrXs0wvHlpjF-bbF88SvTM2kHvV?usp=sharing) |
+| 国服 Android 2.9 外置资源目录（files） | [外部链接·谨慎使用](https://drive.google.com/drive/folders/1U5uptCrXs0wvHlpjF-bbF88SvTM2kHvV?usp=sharing) |
 
 </details>
 

@@ -186,13 +186,13 @@ Device information is provided for reproduction. Cumulative tests covered clean 
 <details>
 <summary>🔎 Client references (third-party information)</summary>
 
-This project does not distribute the original clients or complete game resources. Third-party information is for reference only. Availability and version accuracy depend on the original provider. **All three links currently point to this repository as placeholders.**
+This project does not distribute the original clients or complete game resources. Third-party information is for reference only. Availability and version accuracy depend on the original provider. All three links lead to the same Google Drive folder maintained by a third party.
 
 | Reference | Third-party information |
 | --- | --- |
-| JP Android V2.9 APK | [External link · Use caution](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29) |
-| JP Android V2.9 190 OBB | [External link · Use caution](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29) |
-| CN Android V2.9 external resources (files) | [External link · Use caution](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29) |
+| JP Android V2.9 APK | [External link · Use caution](https://drive.google.com/drive/folders/1U5uptCrXs0wvHlpjF-bbF88SvTM2kHvV?usp=sharing) |
+| JP Android V2.9 190 OBB | [External link · Use caution](https://drive.google.com/drive/folders/1U5uptCrXs0wvHlpjF-bbF88SvTM2kHvV?usp=sharing) |
+| CN Android V2.9 external resources (files) | [External link · Use caution](https://drive.google.com/drive/folders/1U5uptCrXs0wvHlpjF-bbF88SvTM2kHvV?usp=sharing) |
 
 </details>
 
