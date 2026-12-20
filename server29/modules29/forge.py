@@ -5,7 +5,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 
-from modules29 import avatar_equip, home_full, story_missions
+from modules29 import avatar_equip, story_missions
 from modules29.presets_gm import replace_state
 
 DATA = json.loads((Path(__file__).resolve().parents[1]/'fixtures/forge29.json').read_bytes())
@@ -26,7 +26,7 @@ def ingredients(state, raw, c):
     envelope = c.decode(raw)
     if set(envelope)!={1}:
         raise Reject(15)
-    equipped = {a.get(k) for a in state['avatars'] for k in avatar_equip.SLOTS.values()}
+    equipped = avatar_equip.equipped_ids(state)
     costs = Counter()
     used = set()
     for entry in envelope[1]:
@@ -49,16 +49,9 @@ def ingredients(state, raw, c):
         item = next((i for i in inventory if i['unique_id']==ident),None)
         if item is None:
             raise Reject(4)
-        if ident in equipped:
-            raise Reject(5)
-        if item.get('is_protected') or item.get('wait_select_rune_list'):
-            raise Reject(7)
-        if kind==3 and str(item['id']) in home_full.GRANDKEY_CATALOG['weapon_to_main']:
-            raise Reject(11)
-        try:
-            avatar_equip._check_training(state,kind,ident)
-        except ValueError:
-            raise Reject(12)
+        rc = avatar_equip.removal_error(state, kind, item, equipped)
+        if rc:
+            raise Reject(rc)
         costs[item['id'],item['level']] += 1
         inventory.remove(item)
         if kind==4:

@@ -22,13 +22,16 @@ class Sweep57(unittest.TestCase):
             st=self.sv.reload()
             self.assertEqual(st['main']['stamina'],148)
             self.assertEqual(st['island']['story_sweeps'][0]['over_time'],1800000240)
+            drops=st['island']['story_sweeps'][0]['drops']
+            self.assertCountEqual([(d['is_stage_clear_drop'],d['num']) for d in drops
+                                   if d['item_id']==10101],[(0,1),(1,1)])
             self.assertEqual(st['stages'][0]['enter_times'],1)
         with patch.object(jobs.time,'time',return_value=1800000241):
             sv=Save(self.path)
             self.assertEqual(c.decode(c.decode(jobs.info(sv,b'',c,{})[1])[2][0])[3],[1])
             self.assertEqual(jobs.take(sv,c.field(2,1),c,self.ctx.catalog)[2],0)
             st=sv.reload()
-            self.assertEqual(next(a for a in st['avatars'] if a['id']==101)['fragment'],1)
+            self.assertEqual(next(a for a in st['avatars'] if a['id']==101)['fragment'],2)
             self.assertEqual(st['main']['scoin'],1001800)
             self.assertEqual(jobs.take(Save(self.path),c.field(1,1),c,self.ctx.catalog)[2],1)
             self.assertEqual(st,sv.reload())

@@ -61,7 +61,8 @@ class GMTests(unittest.TestCase):
         self.assertEqual(set(reset['resource_recovery']), {'skill_point'})
         self.assertGreater(reset['resource_recovery']['skill_point'], 0)
         expected['resource_recovery'] = reset['resource_recovery']
-        expected['main'].update(auto_equipment_limit=525, equipment_size_limit=525)
+        expected['main'].update(level=1, stamina=80, friends_point=0, auto_equipment_limit=500, equipment_size_limit=500)
+        expected.update(finished_guides=[], client_reports=[])
         self.assertEqual(reset, expected)
         self.assertEqual(Save(self.path).data, reset)
     def test_atomic_grant(self):

@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from test_server29 import FIXTURES, SCRATCH, CAPTURE, recv_packet
+from test_story_missions import story_entry
 import server29 as s
 import frame29
 
@@ -42,7 +43,7 @@ class ExtraStoryTests(unittest.TestCase):
         return pkt["header"]["cmd"], s.decode(bytes.fromhex(pkt["body_hex"]))
 
     def _clear_stage(self, conn, stage_id, avatar_id=101):
-        begin = s.field(1, stage_id) + s.field(2, avatar_id)
+        begin = story_entry(s, stage_id, avatar_id)
         cmd, rsp = self._req(conn, 43, begin)
         self.assertEqual((cmd, rsp[1], rsp[2]), (44, [0], [stage_id]))
         key = rsp[6][0]
@@ -60,6 +61,14 @@ class ExtraStoryTests(unittest.TestCase):
         self.assertEqual((cmd, end_rsp[1], end_rsp[2]), (46, [0], [stage_id]))
         pushed = [recv_packet(conn) for _ in range(6)]
         self.assertEqual([p["header"]["cmd"] for p in pushed], [11, 25, 27, 42, 557, 113])
+        if stage_id == 214613:
+            mode = recv_packet(conn)
+            self.assertEqual(mode["header"]["cmd"], 603)
+            self.assertEqual(s.decode(bytes.fromhex(mode["body_hex"])), {1: [0], 2: [1], 3: [0], 5: [102]})
+            stages = s.decode(bytes.fromhex(pushed[3]["body_hex"]))[2]
+            visible = {r[1][0]: r for r in map(s.decode, stages)}
+            self.assertEqual(visible[214613][16], [1])
+            self.assertEqual(visible[214701], {1: [214701], 2: [0]})
         if stage_id == 214701:
             # Retry the same first challenge settlement, including the hit threshold.
             cmd, retry = self._req(conn, 45, s.field(1, payload) + s.field(2, sign))
@@ -128,7 +137,7 @@ class ExtraStoryTests(unittest.TestCase):
                     # 4. Play a Line 1 Story stage (43 -> 44 -> 45 -> 46)
                     self._clear_stage(conn, int(line1_story["levelId"]), 101)
                     cmd, early = self._req(conn, 936, s.field(1, 1))
-                    self.assertEqual((cmd, early[1]), (937, [3]))
+                    self.assertEqual((cmd, early[1]), (937, [2]))
                     # Clear the actual prerequisites for the challenge instead of skipping them.
                     for row in sorted(story_stages, key=lambda x: x["levelId"]):
                         if row["lineId"] == 1 and row != line1_story:
@@ -160,6 +169,7 @@ class ExtraStoryTests(unittest.TestCase):
                     self.assertEqual((cmd, r605_rst[1], r605_rst[3]), (605, [0], [0]))
                     self.assertEqual(recv_packet(conn)["header"]["cmd"], 42)
 
+                    self.assertEqual(recv_packet(conn)["header"]["cmd"], 603)
                     cmd, r937 = self._req(conn, 936, s.field(1, 1))
                     self.assertEqual((cmd, r937[1]), (937, [0]))
                     self.assertIn(1, json.loads(save.read_text(encoding="utf8"))["extra_story_state"]["taken_reward_line_ids"])
@@ -197,7 +207,8 @@ class ExtraStoryTests(unittest.TestCase):
         by_id2 = {x["id"]: x for x in d2["lines"]}
         self.assertEqual(by_id2[2]["story_cleared"], 16)
         self.assertEqual(by_id2[2]["challenge_cleared"], 0)
-        self.assertEqual(by_id2[2]["challenge_difficulty"], 0)
+        self.assertEqual(state["extra_story_challenge_runtime"]["104"]["choose_difficulty"], 0)
+        self.assertEqual(by_id2[2]["challenge_difficulty"], 1)
         self.assertFalse(by_id2[2]["full_cleared"])
 
         # Unlock all 6 lines

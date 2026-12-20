@@ -39,6 +39,10 @@ class Integration(unittest.TestCase):
         coins = save.data['main']['scoin']
         save.commit()
         before = self.path.read_bytes()
+        self.request(558, 101, 1, 1, rc=1)
+        self.assertEqual(self.path.read_bytes(), before)
+        save.data['materials'][0]['num'] -= 5
+        save.commit()
         self.assertTrue(self.request(558, 101, 1, 1)[5])
         after = Save(self.path).data
         self.assertEqual(after['main']['scoin'], coins + 2000)
@@ -86,7 +90,7 @@ class Integration(unittest.TestCase):
             rows = c.decode(core_login.stage_data(save, c.field(1, 214602), c)[1])
             self.assertEqual(2 in rows, bool(unlock))
             self.assertEqual(before, self.path.read_bytes())
-            self.request(43, 214602, 101, rc=0 if unlock else 2)
+            self.request(43, 214602, 501, rc=0 if unlock else 2)
             if not unlock:
                 self.assertEqual(before, self.path.read_bytes())
 
@@ -99,7 +103,9 @@ class Integration(unittest.TestCase):
             self.request(683, 110102, rc=3)
             trial = self.request(683, 110101)[2]
             self.assertEqual(c.decode(trial[0])[2], [1800000000 + 7 * 86400])
-            self.assertEqual(self.request(685)[2], trial)
+            self.assertEqual(c.decode(trial[0])[3], [1])
+            self.assertEqual(c.decode(self.request(685)[2][0]),
+                             {1: [110101], 2: [1800000000 + 7 * 86400], 3: [0]})
             self.request(683, 110101, rc=2)
             self.assertEqual(Save(self.path).data['materials'][0]['num'], 1)
             body = c.field(1, 10101) + c.field(5, 110101)

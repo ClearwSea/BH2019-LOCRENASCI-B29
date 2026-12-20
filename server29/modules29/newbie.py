@@ -15,8 +15,14 @@ def _observe(state):
         'last_login_date': '', 'taken_days': [], 'taken_levels': [],
     })
     if rt['active'] and rt['login_days'] < len(REWARDS['day']) and today > rt['last_login_date']:
+        from datetime import date
+        last = rt['last_login_date']
+        if last and (date.fromisoformat(today) - date.fromisoformat(last)).days > 1:
+            # Preserve earned login rewards. The final card requires a seven-day streak.
+            rt['streak'] = 0
+        rt['streak'] = rt.get('streak', rt['login_days']) + 1
         rt['last_login_date'] = today
-        rt['login_days'] += 1
+        rt['login_days'] = max(rt['login_days'], rt['streak'])
     return rt
 
 
@@ -40,16 +46,27 @@ def touch_login(save):
         return rt
 
 
+def _response(rt, c):
+    result = c.field(1, 0) + c.field(2, rt['login_days'])
+    for tag, key in ((3, 'taken_days'), (4, 'taken_levels')):
+        result += b''.join(c.field(tag, x) for x in rt[key])
+    return 335, result, 0
+
+
+def snapshot(state, c):
+    """Refresh the open client without recording a login or delivering pending gear."""
+    view = {'main': state['main']}
+    if 'newbie_runtime' in state:
+        view['newbie_runtime'] = deepcopy(state['newbie_runtime'])
+    return _response(_observe(view), c)
+
+
 def query(save, body, c, catalog):
     if c.decode(body):
         return 335, c.field(1, 1), 1
     with save.lock:
         daily.retry_signin_pending(save, c, catalog)
-        rt = touch_login(save)
-        result = c.field(1, 0) + c.field(2, rt['login_days'])
-        for tag, key in ((3, 'taken_days'), (4, 'taken_levels')):
-            result += b''.join(c.field(tag, x) for x in rt[key])
-        return 335, result, 0
+        return _response(touch_login(save), c)
 
 
 def _claim(save, body, c, catalog, kind):

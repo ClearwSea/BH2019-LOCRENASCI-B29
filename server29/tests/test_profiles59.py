@@ -26,7 +26,7 @@ class Profiles59(unittest.TestCase):
 
     def test_starter(self):
         gm.reset_account(self.ctx.save)
-        self.check_profile(525)
+        self.check_profile(500)
 
     def test_level25(self):
         gm.reset_account(self.ctx.save)

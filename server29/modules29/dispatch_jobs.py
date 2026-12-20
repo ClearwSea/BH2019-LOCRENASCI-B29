@@ -34,7 +34,11 @@ def unavailable(state, ids):
 
 def team(state, ids):
     owned = {a['id']:a for a in state['avatars'] if a.get('star',0)}
-    if not ids or len(ids)!=len(set(ids)) or not set(ids)<=owned.keys() or occupied(state).intersection(ids):
+    active = state.get('stage_runtime', {}).get('active') or {}
+    fighting = set(active.get('avatar_ids', ()))
+    fighting.update(battle_stage.trial_suit(i) for i in active.get('trial_ids', ()))
+    if (not ids or len(ids)!=len(set(ids)) or not set(ids)<=owned.keys()
+            or unavailable(state, ids) or fighting.intersection(ids)):
         return []
     return [owned[i] for i in ids]
 
@@ -78,7 +82,13 @@ def start(save,body,c,catalog):
         if not set(range(cfg['challengeCount'])).issubset(record.get('challenge_index_list',())):
             return fail
         cost=cfg['staminaCost']
-        if record.get('enter_times',0)>=cfg['enterTimes'] or s['main']['stamina']<cost:
+        # A battle pays on victory. Keep its last attempt available until
+        # the battle is settled, even when a different team is dispatched.
+        active = s.get('stage_runtime', {}).get('active') or {}
+        reserved = int(active.get('stage_id') == stage)
+        pending = battle_stage.stage_config(active.get('stage_id', 0)) or {}
+        if (record.get('enter_times', 0) + reserved >= cfg['enterTimes']
+                or s['main']['stamina'] < cost + pending.get('staminaCost', 0)):
             return fail
         now=int(time.time())
         s['main']['stamina']-=cost

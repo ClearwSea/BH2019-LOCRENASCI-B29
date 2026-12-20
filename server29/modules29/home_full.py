@@ -406,6 +406,30 @@ def _work_ready(now, active, cfg):
     return now >= int(active["begin_time"]) + int(cfg["op_time"])
 
 
+def _cancel_training(dorm, key, now):
+    power, next_at, limit = home.dorm_power(dorm, now)
+    # Old jobs without a receipt may have paid less than the catalog price.
+    paid = dorm["facility_work"].pop(key).get("energy_spent", 0)
+    dorm["power"] = min(limit, power + (paid if type(paid) is int and paid > 0 else 0))
+    if dorm["power"] < limit and next_at:
+        dorm["power_recover_time"] = next_at
+    else:
+        dorm.pop("power_recover_time", None)
+
+
+def recover_training(state, now):
+    """Release stranded jobs before a later grant can reuse the missing UID."""
+    dorm = state.get("dormitory", {})
+    changed = False
+    for kind in (1, 2, 3, 4):
+        key = str(kind)
+        job = dorm.get("facility_work", {}).get(key)
+        if job and _training_target(state, kind, job.get("id")) is None:
+            _cancel_training(dorm, key, now)
+            changed = True
+    return changed
+
+
 def start_dorm_facility(save, body, codec, catalog):
     try:
         req = codec.decode(body)
@@ -450,6 +474,14 @@ def start_dorm_facility(save, body, codec, catalog):
                 work.get(str(other), {}).get("id") == ident for other in (1, 2)
             ):
                 return _home_error(728, codec, 8)
+            if kind == 2 and target.get("dorm_skill_point", 0) >= 50:
+                return _home_error(728, codec, 5)
+            if kind == 1:
+                cap = next(r["avatarLevelLimit"] for r in GROWTH["PlayerLevelData"]
+                           if r["level"] == state["main"]["level"])
+                max_exp = next(r["exp"] for r in GROWTH["AvatarLevelData"] if r["level"] == cap)
+                if target["level"] >= cap and target.get("exp", 0) >= max_exp:
+                    return _home_error(728, codec, 5)
             if kind in (3, 4):
                 meta = ROWS["WeaponData" if kind == 3 else "StigmataData"][target["id"]]
                 if target["level"] >= meta["maxLv"]:
@@ -609,17 +641,10 @@ def cancel_dorm_facility(save, body, codec, catalog):
             return _home_error(732, codec, 2)
         cfg = _facility_row(dorm, kind)
         now = int(time.time())
-        if cfg and cfg["op_time"] and _work_ready(now, active, cfg):
+        missing = kind in (1, 2, 3, 4) and _training_target(state, kind, active.get("id")) is None
+        if not missing and cfg and cfg["op_time"] and _work_ready(now, active, cfg):
             return _home_error(732, codec, 3)
-        power, next_at, limit = home.dorm_power(dorm, now)
-        # R48 jobs record the exact amount paid. Legacy starts could spend less than the table cost.
-        paid = int(active.get("energy_spent", 0))
-        dorm["power"] = min(limit, power + paid)
-        if dorm["power"] < limit and next_at:
-            dorm["power_recover_time"] = next_at
-        else:
-            dorm.pop("power_recover_time", None)
-        del work[str(kind)]
+        _cancel_training(dorm, str(kind), now)
         replace_state(save, state)
     return 732, codec.field(1, 0), 0
 
@@ -949,7 +974,7 @@ def _ensure_ventures(state, *, refresh=False):
     expired = isl.get("venture_day", day) < day
     if expired:
         isl["venture_refresh_times"] = 0
-    isl["venture_day"] = day
+    isl["venture_day"] = max(day, isl.get("venture_day", day))
     rows = [r for r in isl.get("ventures") or [] if isinstance(r, dict)
             and str(r.get("id")) in dispatch_jobs.VENTURES["jobs"]]
     # Never evict an active or unclaimed job when the cabin loses technology.
@@ -1223,33 +1248,33 @@ def get_dorm_vote_data(save, body, codec, catalog):
 # GrandKey / Divine Keys (606, 853, 855, 857, 859, 861)
 # ---------------------------------------------------------------------------
 
-def _weapon_unlock_level(state: dict, kid: int) -> int:
-    meta = GRANDKEY_CATALOG["keys"].get(str(kid))
-    if not meta:
-        return 1
-    w2m = GRANDKEY_CATALOG.get("weapon_to_main", {})
-    contrasts = GRANDKEY_CATALOG.get("contrasts", {})
-    target_mains = set(meta.get("main_weapon_ids", []))
-    best_wlv = 0
+def _key_forms(state, kid):
+    """Only actual key forms count. An untuned weapon is still an ordinary weapon."""
+    forms = {}
+    w2m = GRANDKEY_CATALOG["weapon_to_main"]
+    target_mains = GRANDKEY_CATALOG["keys"][str(kid)]["main_weapon_ids"]
     for w in state.get("weapons", []):
-        wid_str = str(w.get("id"))
-        main_id = w2m.get(wid_str)
-        if main_id not in target_mains and wid_str in contrasts:
-            main_id = w2m.get(str(contrasts[wid_str]))
+        main_id = w2m.get(str(w["id"]))
         if main_id in target_mains:
-            best_wlv = max(best_wlv, int(w.get("level", 1)))
-    if best_wlv <= 0:
-        return 1
+            forms[main_id] = max(forms.get(main_id, 0), int(w.get("level", 1)))
+    return forms
+
+
+def _weapon_unlock_level(state: dict, kid: int) -> int:
+    meta = GRANDKEY_CATALOG["keys"][str(kid)]
+    best_wlv = max(_key_forms(state, kid).values(), default=0)
     levels = GRANDKEY_CATALOG.get("levels", {}).get(str(kid), {})
     unlocked = 1
     for lv_str, cfg in levels.items():
         lv = int(lv_str)
         if best_wlv >= int(cfg.get("unlock_weapon_level", 0)):
-            unlocked = max(unlocked, lv)
+            # The current row specifies the weapon level to unlock the next rank.
+            unlocked = max(unlocked, lv + 1)
     return min(unlocked, int(meta.get("max_level", unlocked)))
 
 
 def _ensure_grand_keys(state: dict) -> list[dict]:
+    now = int(time.time())
     existing = state.get("grand_keys")
     by_id: dict[int, dict] = {}
     if isinstance(existing, list):
@@ -1277,6 +1302,8 @@ def _ensure_grand_keys(state: dict) -> list[dict]:
             row["unlock_level"] = min(max_lv, max(int(row.get("unlock_level", 1)), w_unlock, int(row.get("level", 1))))
             row["level"] = min(max_lv, max(1, int(row.get("level", 1))))
             row["activate_level"] = min(max_lv, max(row["level"], int(row.get("activate_level", 1))))
+            if row.get("skill") and 0 < row["skill"].get("last_time", 0) <= now:
+                row.update(skill=None, end_time=0)
         keys.append(row)
     state["grand_keys"] = keys
     return keys
@@ -1301,17 +1328,6 @@ def _encode_grand_key(row: dict, codec) -> bytes:
         )
         payload += codec.field(8, sk_wire)
     return payload
-
-
-def _consume_materials(state: dict, mats: list[list[int]]) -> None:
-    if not mats:
-        return
-    inv = state.get("materials", [])
-    by_id = {int(m["id"]): m for m in inv if isinstance(m, dict) and "id" in m}
-    for mid, count in mats:
-        item = by_id.get(int(mid))
-        if item is not None and int(item.get("num", 0)) >= int(count):
-            item["num"] = int(item["num"]) - int(count)
 
 
 def get_grand_key(save, body, codec, catalog):
@@ -1357,7 +1373,9 @@ def grand_key_level_up(save, body, codec, catalog):
             return failure
         next_lv = int(row.get("level", 1)) + 1
         lv_cfg = GRANDKEY_CATALOG.get("levels", {}).get(str(kid), {}).get(str(next_lv), {})
-        _consume_materials(state, lv_cfg.get("materials", []))
+        if (not _key_forms(state, kid) or next_lv > row["unlock_level"]
+                or not lv_cfg or not home.pay_cost(state, materials=lv_cfg["materials"])):
+            return failure
         row["level"] = next_lv
         row["unlock_level"] = max(int(row.get("unlock_level", 1)), next_lv)
         row["activate_level"] = max(int(row.get("activate_level", 1)), next_lv)
@@ -1369,6 +1387,8 @@ def grand_key_reset(save, body, codec, catalog):
     """GrandKeyResetReq (855) -> GrandKeyResetRsp (856)."""
     try:
         kids = codec.numeric_list(codec.decode(body), 1)
+        if len(set(kids)) != len(kids) or not set(kids).issubset(DEFAULT_GRAND_KEY_IDS):
+            return 856, codec.field(1, 1), 1
     except ValueError:
         return 856, codec.field(1, 1), 1
 
@@ -1396,11 +1416,13 @@ def grand_key_breach(save, body, codec, catalog):
     except ValueError:
         return failure
 
-    max_breach = max(1, int(GRANDKEY_CATALOG["keys"][str(kid)].get("max_breach", 1)))
     with save.lock:
         state = deepcopy(save.reload())
         keys = _ensure_grand_keys(state)
         row = next((k for k in keys if k["id"] == kid), None)
+        # Synchronization requires another distinct form. The 2.9 tables
+        # only define synchronization skills, no separate material fee.
+        max_breach = len(_key_forms(state, kid)) - 1
         if row is None or int(row.get("breach_level", 0)) >= max_breach:
             return failure
         row["breach_level"] = int(row.get("breach_level", 0)) + 1
@@ -1415,7 +1437,7 @@ def grand_key_activate_skill(save, body, codec, catalog):
     try:
         req = codec.decode(body)
         raw_list = req.get(1, [])
-        if any(not isinstance(r, bytes) for r in raw_list):
+        if not raw_list or any(not isinstance(r, bytes) for r in raw_list):
             return failure
     except ValueError:
         return failure
@@ -1425,11 +1447,15 @@ def grand_key_activate_skill(save, body, codec, catalog):
         state = deepcopy(save.reload())
         keys = _ensure_grand_keys(state)
         by_id = {k["id"]: k for k in keys}
+        costs, seen = [], set()
         for raw in raw_list:
-            sf = codec.decode(raw)
-            kid = _scalar(sf, 1)
-            skill_id = _scalar(sf, 2)
-            raw_time = _scalar(sf, 3, 0)
+            try:
+                sf = codec.decode(raw)
+                kid = _scalar(sf, 1)
+                skill_id = _scalar(sf, 2)
+                raw_time = _scalar(sf, 3, 0)
+            except ValueError:
+                return failure
             if raw_time >= 1_000_000_000:
                 end_time = raw_time
             elif 1 <= raw_time <= 168:
@@ -1438,13 +1464,22 @@ def grand_key_activate_skill(save, body, codec, catalog):
                 end_time = now + raw_time
             else:
                 end_time = now + 3 * 3600
-            if kid not in by_id:
+            buff = GRANDKEY_CATALOG["buffs"].get(str(skill_id))
+            if (kid in seen or kid not in by_id or not buff or buff["key_id"] != kid
+                    or buff["type"] != 1 or not _key_forms(state, kid)
+                    or by_id[kid]["level"] < buff["unlock_level"]
+                    or by_id[kid].get("breach_level", 0) < buff["breach_level"]
+                    or not now < end_time <= 0xffffffff):
+                return failure
+            seen.add(kid)
+            prior = by_id[kid].get("skill") or {}
+            if prior.get("skill_id") == skill_id and prior.get("last_time", 0) > now:
                 continue
-            buff = GRANDKEY_CATALOG.get("buffs", {}).get(str(skill_id))
-            if buff:
-                _consume_materials(state, buff.get("skill_cost", []))
+            costs.extend(buff["skill_cost"])
             by_id[kid]["skill"] = {"key_id": kid, "skill_id": skill_id, "last_time": end_time}
             by_id[kid]["end_time"] = end_time
+        if not home.pay_cost(state, materials=costs):
+            return failure
         replace_state(save, state)
     return 860, codec.field(1, 0), 0
 
@@ -1463,12 +1498,13 @@ def grand_key_contrast(save, body, codec, catalog):
     with save.lock:
         state = deepcopy(save.reload())
         weapon = next((w for w in state.get("weapons", []) if int(w.get("unique_id", 0)) == uid), None)
-        if weapon is not None:
-            new_wid = contrasts.get(str(weapon.get("id")))
-            if new_wid is not None:
-                weapon["id"] = int(new_wid)
-                _ensure_grand_keys(state)
-                replace_state(save, state)
+        new_wid = contrasts.get(str(weapon["id"])) if weapon else None
+        main = GRANDKEY_CATALOG["weapon_to_main"]
+        if not new_wid or any(main.get(str(w["id"])) == main[str(new_wid)] for w in state["weapons"]):
+            return failure
+        weapon["id"] = int(new_wid)
+        _ensure_grand_keys(state)
+        replace_state(save, state)
     return 862, codec.field(1, 0) + codec.field(2, uid) + codec.field(3, uid), 0
 
 

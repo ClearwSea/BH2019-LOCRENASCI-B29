@@ -176,7 +176,7 @@ class AbyssPeriods(unittest.TestCase):
                             desc = module.gm_describe(s)
                         self.assertEqual([x['group_level'] for x in desc['tiers']], [11, 12, 13, 14])
 
-    def test_base_reward_full_stack_discards_excess_and_retry_survives_restart(self):
+    def test_base_reward_full_stack_defers_excess_and_retry_survives_restart(self):
         limit = presets_gm.ROWS['MaterialData'][7282]['quantityLimit']
         for module, key, metric, amount, mode in (
             (endless, 'endless_runtime', 'max_progress', 4, 1),
@@ -205,6 +205,7 @@ class AbyssPeriods(unittest.TestCase):
                     saved = Save(path).reload()
                     self.assertEqual(saved[key]['reward_progress'], amount)
                     self.assertEqual(next(x['num'] for x in saved['materials'] if x['id'] == 7282), limit)
+                    self.assertEqual(saved['mission_pending']['items'][0]['id'], 7282)
                     self.assertEqual(next(x['num'] for x in saved['materials'] if x['id'] == 9001), 3)
                     retry = module.take_base_reward(Save(path), b'', game29, None)
                     self.assertEqual(retry[2], 0)

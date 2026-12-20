@@ -22,12 +22,13 @@ class BulletinTests(unittest.TestCase):
             for body in (b'',g.field(1,0),g.field(1,1)):
                 whole, rows = self.fetch(body)
                 self.assertEqual(whole,[1])
-                self.assertEqual(len(rows),8)
+                self.assertEqual(len(rows),10)
                 for tab in (0,1):
-                    guide, latest, update = [r for r in rows.values() if r[2]==[tab]]
+                    guide, latest, previous, update = [r for r in rows.values() if r[2]==[tab]]
                     self.assertGreater(guide[3],latest[3])
-                    self.assertEqual(latest[3][0],update[3][0]+1)
-                    for r,key,title in ((guide,'announcement','V2.9离线版说明'),(latest,'update','更新公告V0.2.0'),(update,'update','更新公告V0.1.0')):
+                    self.assertEqual([r[3][0] for r in (latest,previous,update)], [102,101,100])
+                    for r,key,title in ((guide,'announcement','V2.9离线版说明'),(latest,'update','更新公告V0.3.0'),
+                                        (previous,'update','更新公告V0.2.0'),(update,'update','更新公告V0.1.0')):
                         self.assertEqual(r[4],[title.encode()])
                         self.assertEqual(r[6],[('Event/Immediately/B29/'+key).encode()])
                         self.assertIn(b'GITHUB/ClearwSea',r[8][0])
@@ -36,6 +37,26 @@ class BulletinTests(unittest.TestCase):
                         self.assertEqual(set(r),set(range(1,13)))
                 self.assertEqual([rows[i][6][0].split(b'/')[-1] for i in (1,2)],[b'bridge1',b'bridge2'])
                 self.assertEqual([r[2][0] for r in rows.values()].count(2),2)
+
+    def test_progression_and_supplement_announcement(self):
+        import hashlib
+        for tab in (0, 1):
+            key = 201940 + tab
+            for kind in (2, 3):
+                whole, rows = self.fetch(g.field(1, kind) + g.field(2, key))
+                self.assertEqual((whole, list(rows)), ([0], [key]))
+                self.assertEqual(rows[key][2], [tab])
+                raw = rows[key][8][0]
+                self.assertEqual(hashlib.sha256(raw).hexdigest(),
+                                 '64354b8e89ee1b571431b4fdc216571cffca3f2633496f70d0a13727fad51d13')
+                text = raw.decode()
+                self.assertEqual(text.count('<color='), text.count('</color>'))
+                self.assertEqual(text.count('<b>'), text.count('</b>'))
+                self.assertEqual(re.findall(r'^(\d+)\.\u00a0', text, re.M),
+                                 [str(n) for n in range(1, 11)])
+                for item in ('绯红', '战车', '快雪迎春', '17段', '补领', '迪拉克之海',
+                             'V0.3.0构建主包和补充包', 'client-resources.zip'):
+                    self.assertIn(item, text)
 
     def test_x86_announcement(self):
         for tab in (0, 1):

@@ -98,6 +98,8 @@ def roster(rt, me):
 
 
 def launch(rt, me, sender, victim, now, cfg, duration, buffs=()):
+    if now + duration >= rt['end']:
+        return 9, 0
     actors = roster(rt, me)
     src, dst = actors.get(sender), actors.get(victim)
     if not src or not dst or sender == victim or src.get('pinned') or dst.get('pinned'):

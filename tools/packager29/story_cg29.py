@@ -1,8 +1,110 @@
 """B29 native version PV and first normal 1-1 opening, shared by both ABIs."""
 import hashlib
+from pathlib import Path
 
 LEVEL = 'assets/resources/lua/levels/mainline_stage01_2.4/fixed level 1-1.lua.txt'
 ORIGINAL = '6ec2f54351ebbd7c06074d17a60e4b99dc35eca9253b34f2ab45814b9f7fa68c'
+EXCEL = 'assets/bin/Data/r2a3-v2-excel.assets'
+SETTING = 'assets/bin/Data/r2a3-v2-setting.assets'
+
+
+def gameplay_scripts(raw):
+    """Apply only the two owned Lua overlays to the verified 2.9 settings."""
+    import UnityPy
+    if hashlib.sha256(raw).hexdigest() != 'e11fbf218f3e1d36860dc6f0ef807c3a0de3c121f1999a5eae0700a9fba5a479':
+        raise ValueError('Unexpected B29 settings before script update')
+    sf, = UnityPy.load(raw).files.values()
+    patches = {
+        'NewOpenWorld_OWEndless_Config.lua': 'tower_jump03.lua',
+        'battle-lab.lua': 'battle-lab.lua',
+    }
+    for name, file in patches.items():
+        obj, = (o for o in sf.objects.values() if o.type.name == 'TextAsset' and o.peek_name() == name)
+        row = obj.read_typetree()
+        original = row['m_Script']
+        source = Path(__file__).with_name(file).read_text(encoding='utf8')
+        if file == 'tower_jump03.lua':
+            # Only replace the previous Jump03 overlay. Leave the rest of the map intact.
+            start = original.index('-- Local compatibility patch, not an official hotfix.')
+            marker = '    listen(lower, upper, "Jump03")\nend\n'
+            end = original.index(marker, start) + len(marker)
+            if hashlib.sha256(original[start:end].encode()).hexdigest() != 'a33d65ffb063fd16815d4ecff85f74f23d2e95db9a6eee918724705bf1652023':
+                raise ValueError('Unexpected previous tower overlay')
+            source = original[:start] + source + original[end:]
+        row['m_Script'] = source
+        obj.save_typetree(row)
+    sf.mark_changed()
+    return sf.save()
+
+
+def trial_card_labels(rows):
+    """Fill only missing JP/CN display strings for the four offline three-day trials."""
+    known = {r['ID'] for r in rows}
+    for mid, name in ((110081, '雷电女王的鬼铠'), (110082, '次元边界突破'),
+                      (110083, '血色玫瑰'), (110084, '神恩颂歌')):
+        for prefix, value in (
+                ('MaterialTitle', f'{name}试用卡（3天）'),
+                ('MaterialDetail', f'使用后可试用「{name}」3天。\n适用于主线和允许试用的活动关卡。')):
+            key = f'{prefix}_{mid}'
+            if key not in known:
+                rows.append(dict(ID=key, Text=value))
+
+
+def onboarding_assets(raw):
+    """Apply the same tutorial edits to the assembled CN table for either ABI."""
+    import UnityPy
+    sf, = UnityPy.load(raw).files.values()
+    tables = {o.peek_name(): o for o in sf.objects.values() if o.type.name == 'MonoBehaviour'}
+
+    def edit(name, changes):
+        obj = tables[name]
+        tree = obj.read_typetree()
+        key = 'ID' if name == 'TextMap' else 'id'
+        rows = {r[key]: r for r in tree['itemList'] if r[key] in changes}
+        for ident, (expected, updates) in changes.items():
+            row = rows.get(ident)
+            if not row or any(row[k] != value for k, value in expected.items()):
+                raise ValueError(f'Unexpected B29 {name} {ident}')
+            row.update(updates)
+        if name == 'TextMap':
+            trial_card_labels(tree['itemList'])
+        obj.save_typetree(tree)
+
+    # The story reaches 1-9 before the supply button (Lv.7) or Bronya (Lv.9).
+    # A finished or claimed 1-10 must not strand the card or formation tip.
+    gates = {gid: (dict(triggerMissionID=mission, triggerMinLevel=0),
+                   dict(triggerMinLevel=level))
+             for gid, mission, level in ((1060, 10009, 7), (1062, 10010, 9), (1072, 10010, 9))}
+    gates[1061] = (dict(triggerMissionID=10010, triggerMinLevel=0, triggerOnDoing=1,
+                        triggerOnFinish=0, triggerOnClose=0, startStepID=10611, Reward=13005),
+                   dict(triggerMinLevel=7, triggerOnFinish=1, triggerOnClose=1, startStepID=10613))
+    gates[1074] = (dict(triggerMissionID=10010, triggerMinLevel=0, triggerOnDoing=1,
+                        triggerOnFinish=0, triggerOnClose=0, startStepID=10741),
+                   dict(triggerMinLevel=9, triggerOnFinish=1, triggerOnClose=1))
+    edit('TutorialData', gates)
+    # On Mei the first entry may be Hannah. On Kiana it is usually the
+    # currently equipped piece, and the same action button means "Remove".
+    # End on the selection page without forcing a list index or that button.
+    edit('TutorialStepData', {
+        # Deliver the original ticket on the bridge. Leave the pull optional.
+        10614: (dict(targetUIPath='Pages/GachaMainPage(Clone)/HCoinTab/ActBtns/One/Btn', nextStepID=0),
+                dict(targetUIPath='', handIconPosType=0, playEffect=0, bubblePosType=2)),
+        10714: (dict(nextStepID=10715, targetUIPath=''), dict(nextStepID=0)),
+        # 2-3 and other trials lock the roster even after the third recruit.
+        10741: (dict(nextStepID=10742, FinishOnStart=[1074],
+                     targetUIPath='Pages/LevelPreparePage(Clone)/TeamPanel/SingleTeam/SingleTeam/3'),
+                dict(targetUIPath='', handIconPosType=0, playEffect=0,
+                     nextStepID=0, FinishOnStart=[], FinishOnEnd=[1074])),
+    })
+    edit('TextMap', {
+        'Tutorial_10614': (dict(Text='首次申请操作已确认，申请开始'),
+                           dict(Text='标配补给卡已领取，补给开放后即可使用。')),
+        'Tutorial_10714': (dict(Text='高星级的圣痕，潜力和效果通常都更为优秀！'),
+                           dict(Text='选中刚获得的「汉娜（上）」，确认属性后点击「装备」吧！')),
+        'Tutorial_10741': (dict(Text='舰长不要忘记带上新同学哟'),
+                           dict(Text='自由编队可点空位上阵。试用关使用指定角色。')),
+    })
+    return sf.save()
 
 
 def patch_login(sf):

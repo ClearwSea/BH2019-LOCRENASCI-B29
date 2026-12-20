@@ -6,7 +6,7 @@ from contextlib import ExitStack
 from render import render
 
 APP = Path(__file__).resolve().parent
-VERSION='0.2.0'
+VERSION='0.3.0'
 OUTPUT=f'B29-v{VERSION}'
 APK=f'BH2019-LOCRENASCI-B29-v{VERSION}-A32.apk'
 X86=APK.replace('-A32.apk','-X86.apk')
@@ -33,8 +33,11 @@ def unique(archive):
 
 def verify_sup(sup,plan):
     require(sup.getinfo('supplements.json').file_size<2**20,'补充包清单异常')
-    raw=check(sup.read('supplements.json'),plan['supplements'],'supplements.json')
+    raw=sup.read('supplements.json')
+    require(sha(raw)==plan['supplements'], '请使用与主包同版的 B29 V'+VERSION+' 补充包，旧版补充包无法沿用。')
     doc=json.loads(raw)
+    require((doc.get('project'),doc.get('schema'),doc.get('version'))==('bh3-2019',1,VERSION),
+            '补充包的项目或版本不匹配')
     require(set(sup.namelist())==set(doc['files'])|{'supplements.json'},'补充包文件清单不匹配')
     for name,size in doc['files'].items():
         require(sup.getinfo(name).file_size==size,'补充包长度不符 '+name)
@@ -143,9 +146,12 @@ def assemble(args,tmp,plan,log):
                 if n.endswith('-excel.assets'):
                     story_cg29.patch_login(sf)
                     story_cg29.patch_act_thresholds(sf)
+                    if x.get('onboarding'):
+                        return story_cg29.onboarding_assets(sf.save())
                 elif n.endswith('-setting.assets'):
                     story_cg29.patch_opening(sf)
                     story_cg29.patch_auto_levels(sf)
+                    return story_cg29.gameplay_scripts(sf.save())
                 else:raise ValueError('未知数据表 '+n)
                 return sf.save()
             if route.startswith('SUP.'):return extra(uses['apk/'+n])

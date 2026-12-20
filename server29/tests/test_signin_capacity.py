@@ -146,6 +146,9 @@ class SigninCapacityTests(unittest.TestCase):
         self.save.data['materials'] = [{'id': 7091, 'num': 9999}]
         self.save.commit()
         http, tcp = game.start(self.root, self.path, 0, 0)
+        # Let server_close join both handlers before TemporaryDirectory removes
+        # their capture files. Windows rejects removal while a writer is open.
+        tcp.daemon_threads = False
         self.addCleanup(http.server_close)
         self.addCleanup(tcp.server_close)
         worker = threading.Thread(target=tcp.serve_forever, daemon=True)

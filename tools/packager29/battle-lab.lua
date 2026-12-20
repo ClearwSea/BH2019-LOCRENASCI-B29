@@ -71,6 +71,7 @@ level = {}
 
 function level.practice()
     local session, applied, applied_sp
+    local pending_ack, pending_sp_ack
     local current_target, cur_model, cur_attacks, cur_hp, cur_invincible, cur_shield
     while true do
         local token, revision, model, attacks, hp, invincible, shield = read_settings()
@@ -85,8 +86,8 @@ function level.practice()
             if not attacks then
                 LevelDesign:DisableMonsterRootMotionAndAI(current_target)
             end
-            acknowledge('battle-ack', token, revision)
             session, applied = token, revision
+            pending_ack = true
             cur_model, cur_attacks, cur_hp, cur_invincible, cur_shield = model, attacks, hp, invincible, shield
         elseif session and current_target and not LevelDesign:IsMonsterAlive(current_target) then
             coroutine.yield {'LDEvtWaitForSeconds', 0.8}
@@ -98,14 +99,22 @@ function level.practice()
             end
         end
         if session and token == session then
+            -- Retry the receipt only. Failed storage must not respawn the
+            -- practice target, apply SP twice or terminate this coroutine.
+            if pending_ack and pcall(acknowledge, 'battle-ack', session, applied) then
+                pending_ack = false
+            end
             local sp_token, sp_revision = (read_line('battle-sp') or ''):match('^(%x+) (%d+)$')
             sp_revision = tonumber(sp_revision) or 0
             if sp_token == session and sp_revision > (applied_sp or 0) and sp_revision <= 2147483647 then
                 LevelDesign:AddNewAbilityToAvatar(true, full_sp, 'Default')
                 coroutine.yield {'LDEvtWaitForSeconds', 0.1}
                 LevelDesign:RemoveLevelActorAbility(full_sp)
-                acknowledge('battle-sp-ack', session, sp_revision)
                 applied_sp = sp_revision
+                pending_sp_ack = true
+            end
+            if pending_sp_ack and pcall(acknowledge, 'battle-sp-ack', session, applied_sp) then
+                pending_sp_ack = false
             end
         end
         coroutine.yield {'LDEvtWaitForSeconds', 0.3}

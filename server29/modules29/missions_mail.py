@@ -47,20 +47,34 @@ def _grant_reward(state, reward, catalog, c, *, defer_capacity):
     pending = {}
     for key, tag in (('exp',1),('scoin',2),('hcoin',3),('stamina',4),('skill_point',5),('friends_point',6)):
         amount = reward.get(key, 0)
-        if type(amount) is not int or not 0 <= amount <= 0xffffffff: raise ValueError('invalid reward')
+        # A pending ledger can accumulate more than a single uint32 grant.
+        # Only the credited portion goes over the wire, never the entire debt.
+        if (type(amount) is not int or amount < 0
+                or (amount > 0xffffffff and (defer_capacity is not True or key == 'exp'))):
+            raise ValueError('invalid reward')
         if not amount: continue
         main = state['main']
         if key == 'exp':
-            from modules29.resource_recovery import grant_captain_exp
+            from modules29.resource_recovery import PLAYER_LEVELS, grant_captain_exp
+            before_level = main['level']
+            before_coin = main.get('scoin', 0)
             amount = grant_captain_exp(main, amount, earned=bool(defer_capacity))
+            if defer_capacity is True and main['level'] > before_level:
+                bonus = sum(PLAYER_LEVELS[lv]['scBonus'] for lv in range(before_level + 1, main['level'] + 1))
+                overflow = bonus - (main['scoin'] - before_coin)
+                if overflow > 0:
+                    pending['scoin'] = overflow
+            if before_level < 9 <= main['level']:
+                from modules29.onboarding import reconcile
+                reconcile(state)
             if not amount:
                 continue
         else:
             balance = main.get(key, 0)
-            cap = main.get('scoin_limit', 100_000_000) if key == 'scoin' else 0xffffffff
+            cap = min(main.get('scoin_limit', 100_000_000), 0xffffffff) if key == 'scoin' else 0xffffffff
             delivered = _fit_reward(amount, cap - balance, defer_capacity if key=='scoin' else defer_capacity is True, 'resource limit')
             if delivered < amount:
-                pending[key] = amount - delivered
+                pending[key] = pending.get(key, 0) + amount - delivered
             if not delivered:
                 continue
             main[key] = balance + delivered
@@ -92,12 +106,9 @@ def _grant_reward(state, reward, catalog, c, *, defer_capacity):
                 inventory=state['weapons']+state['stigmata']
                 count = _fit_reward(1, equipment_limit(state)-len(inventory),
                                     defer_capacity, 'equipment limit')
-                uid=max((x['unique_id'] for x in inventory),default=0)+1
-                if count and uid > 0xffffffff: raise ValueError('uid limit')
                 if count:
-                    state['weapons'].append({'id':meta['weapon'],'unique_id':uid,'level':1,'exp':0})
-                    if avatar is None: avatar={'id':meta['avatar'],'fragment':0}; state['avatars'].append(avatar)
-                    avatar.update(star=meta['star'],level=1,exp=0,weapon_unique_id=uid,stigmata_unique_id_1=0,stigmata_unique_id_2=0,stigmata_unique_id_3=0)
+                    from modules29.onboarding import recruit
+                    recruit(state, meta)
         elif kind == 'avatar_fragment':
             if ident not in FRAGMENTS: raise ValueError('unknown fragment')
             aid = FRAGMENTS[ident]['avatar']
@@ -108,7 +119,7 @@ def _grant_reward(state, reward, catalog, c, *, defer_capacity):
                 if avatar is None: avatar = {'id':aid,'star':0,'fragment':0}; state['avatars'].append(avatar)
                 avatar['fragment'] = balance+count
         elif kind == 'dress':
-            meta = next((r for r in catalog['growth']['records']['DressData'] if r['dressID'] == ident), None)
+            meta = next((r for r in presets_gm.CATALOG['DressData'] if r['dressID'] == ident), None)
             owners = [a for a in state['avatars'] if a.get('star', 0) and meta and a['id'] in meta['avatarIDList']]
             if count != 1 or not meta or len(owners) != 1: raise ValueError('dress ownership')
             dresses = owners[0].setdefault('dress_list', [])
@@ -168,12 +179,37 @@ def mission_claim(save, body, c, catalog):
     return fail()
 
 def _mail_key(row,c): return c.field(1,row['id'])+c.field(2,row['type'])
+
+
+def _mail_index(state, now):
+    """Keep duplicate legacy keys local to one receipt, never pay a key twice."""
+    from modules29 import story_missions
+    groups = {}
+    for row in state.get('mail_list', ()):
+        groups.setdefault((row['id'], row['type']), []).append(row)
+    claimed = set(state.get('mission_claims', ()))
+    index = {}
+    for key, rows in groups.items():
+        index[key] = []
+        if any(r.get('claimed') or r.get('story_mid') in claimed for r in rows):
+            continue
+        live = [r for r in rows if (not r.get('expire_time') or r['expire_time'] > now)
+                and story_missions.valid_mail(state, r)]
+        if live and all((r.get('story_mid'), r['reward']) ==
+                        (live[0].get('story_mid'), live[0]['reward']) for r in live):
+            index[key] = live
+    return index
+
+
 def mail_data(save, body, c, catalog):
     c.decode(body); result=c.field(1,0)
-    for row in save.reload().get('mail_list',[]):
-        if row.get('claimed', False): continue
+    state = save.reload()
+    for copies in _mail_index(state, time.time()).values():
+        if not copies:
+            continue
+        row = copies[0]
         reward=row['reward']; attachment=b''
-        for item in reward.get('items',[]): attachment+=c.field(1,c.field(1,item['id'])+c.field(2,1)+c.field(3,item['count']))
+        for item in reward.get('items',[]): attachment+=c.field(1,c.field(1,item['id'])+c.field(2,item.get('level',1))+c.field(3,item['count']))
         for tag,key in ((2,'hcoin'),(3,'scoin'),(4,'stamina'),(5,'exp')): attachment+=c.field(tag,reward.get(key,0))
         entry=_mail_key(row,c)+b''.join(c.field(tag,row[key]) for tag,key in ((3,'title'),(4,'content'),(5,'sender'),(6,'time')))
         entry+=c.field(7,attachment)+c.field(8,int(row.get('claimed',False)))+c.field(9,row.get('expire_time',0))
@@ -187,15 +223,33 @@ def mail_claim(save, body, c, catalog):
     try:
         keys=[]
         for raw in req[1]:
+            if not isinstance(raw, bytes): return fail()
             d=c.decode(raw)
             if set(d)!={1,2} or any(len(d[t])!=1 or type(d[t][0]) is not int for t in (1,2)): return fail()
             keys.append((d[1][0],d[2][0]))
         if len(set(keys))!=len(keys): return fail()
         with save.lock:
-            state=deepcopy(save.reload()); rows=state.get('mail_list',[])
-            selected=[next((r for r in rows if (r['id'],r['type'])==k),None) for k in keys]
-            if any(r is None or r.get('claimed') or (r.get('expire_time',0) and r['expire_time']<=time.time()) for r in selected): return fail()
-            for row in selected: grant_reward(state,row['reward'],catalog,c); row['claimed']=True
+            state=deepcopy(save.reload())
+            from modules29 import story_missions
+            index = _mail_index(state, time.time())
+            selected = []
+            for key in keys:
+                copies = index.get(key)
+                if copies is None: return fail()
+                if not copies: continue
+                row = copies[0]
+                mid = row.get('story_mid')
+                # JP "collect all" includes cached receipts after a single claim.
+                # Only acknowledge newly delivered attachments in the response.
+                if row.get('claimed') or mid in state.get('mission_claims', ()): continue
+                if mid is not None:
+                    if mid not in story_missions.STEP_BY_MISSION: return fail()
+                    story_missions.record_claim(state, mid)
+                grant_reward(state,row['reward'],catalog,c)
+                for duplicate in copies:
+                    duplicate['claimed']=True
+                selected.append(row)
+            if not selected: return fail()
             presets_gm.replace_state(save,state)
             return 87,c.field(1,0)+b''.join(c.field(2,_mail_key(r,c)) for r in selected),0
     except (ValueError,TypeError): return fail()
@@ -212,8 +266,5 @@ def add_mail(save, request):
         row={'id':ident,'type':1,'time':int(time.time()),'expire_time':request.get('expire_time',0),'claimed':False,**request}
         # Validate on a copy so invalid rewards cannot enter the mailbox.
         from game29 import CODEC
-        from pathlib import Path
-        import json
-        catalog=json.loads((Path(__file__).resolve().parents[1]/'fixtures/p1_catalog.json').read_text(encoding='utf8'))
-        grant_reward(deepcopy(state),row['reward'],catalog,CODEC)
+        grant_reward(deepcopy(state), row['reward'], None, CODEC)
         rows.append(row); presets_gm.replace_state(save,state); return {'id':ident,'type':1}

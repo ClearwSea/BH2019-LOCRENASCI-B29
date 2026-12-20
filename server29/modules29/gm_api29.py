@@ -73,6 +73,7 @@ def command(context, req):
                 save.commit()
                 raise
             return {'ok':True,'battle':battle_lab29.status(live,context.catalog)}
+        removed = set()
         if action=='resources':
             fields(req,('action','field','value')); key=req['field']
             if key not in ('hcoin','scoin','stamina','friends_point'): raise ValueError('invalid resource')
@@ -154,6 +155,8 @@ def command(context, req):
         elif action=='gameplay':
             fields(req,('action','option','value','effective_begin'))
             opt=req['option']
+            if opt in ('extra_story_reset_challenge', 'extra_story_reset'):
+                removed = {row['id'] for row in state.get('stages', ())}
             if opt=='dispatch_speed':
                 from modules29.dispatch_jobs import RATES
                 if type(req['value']) is not int or req['value'] not in RATES:
@@ -180,12 +183,11 @@ def command(context, req):
                 line_id=None if (v is None or isinstance(v,bool)) else int(v)
                 extra_story.gm_unlock_extra_line(state, line_id=line_id)
             elif opt=='extra_story_reset_challenge':
-                v=req['value']
-                line_id=None if (v is None or isinstance(v,bool)) else int(v)
+                line_id=integer(req['value'], 1)
                 extra_story.gm_reset_extra_challenge(state, line_id=line_id)
             elif opt=='extra_story_reset':
                 v=req['value']
-                line_id=None if (v is None or isinstance(v,bool)) else int(v)
+                line_id=None if v is None else integer(v, 1)
                 extra_story.gm_reset_extra_line(state, line_id=line_id)
             elif opt=='weekday_all_open':
                 weekday_activity.gm_set_all_open(state, bool(req['value']))
@@ -209,19 +211,24 @@ def command(context, req):
                 raise ValueError('unsupported gameplay setting')
         else: raise ValueError('unsupported GM action')
         backup, state=editor._publish(state)
-        pushed=_push_gm_live(context, action, req)
+        if removed:
+            removed.difference_update(row['id'] for row in state.get('stages', ()))
+        pushed=_push_gm_live(context, action, req, removed=removed)
         reply=describe(state,prototype); reply['backup']=backup; reply['live_pushed']=pushed
         return reply
 
 
-def _push_gm_live(context, action, req):
+def _push_gm_live(context, action, req, *, removed=()):
     """Push updated protocol snapshots to active TCP clients so GM changes take effect without restart."""
     push = getattr(context, 'push_live', None)
-    if not callable(push):
+    online = getattr(context, 'has_live_sessions', None)
+    # Building login and abyss responses may settle repairs and earned rewards.
+    # Leave those transitions to the actual login when there are no recipients.
+    if not callable(push) or (callable(online) and not online()):
         return 0
     try:
         import game29 as g
-        from modules29 import core_login, init_compat, router
+        from modules29 import core_login, daily, init_compat, newbie, router
         c = g.CODEC
         save = context.save
         cat = context.catalog
@@ -237,10 +244,20 @@ def _push_gm_live(context, action, req):
             elif opt.startswith('story_'):
                 pkts.append(core_login.stage_data(save, c.field(1, 0), c))
             elif opt.startswith('extra_story_'):
-                pkts.append(core_login.stage_data(save, c.field(1, 0), c))
+                pkts.append(core_login.stage_data(save, c.field(1, 0), c, removed=removed))
                 r = init_compat.dispatch(231, save, b'', c, lambda _: None, cat)
                 if r is not None:
                     pkts.append(r)
+                # Invalidate the selected difficulty and per-area locks as well as 42.
+                value = req.get('value')
+                for line in extra_story.extra_catalog()['lines']:
+                    if type(value) is int and line['lineId'] != value:
+                        continue
+                    cid = line['challengeChapterId']
+                    mode = extra_story.encode_challenge_mode_rsp(save.data, cid, c)
+                    if mode is None:
+                        mode = c.field(1, 0) + c.field(2, 0) + c.field(3, 0) + c.field(5, cid)
+                    pkts.append((603, mode, 0))
             elif opt.startswith('weekday_'):
                 r = init_compat.dispatch(125, save, b'', c, lambda _: None, cat)
                 if r is not None:
@@ -252,8 +269,11 @@ def _push_gm_live(context, action, req):
                          'endless_select_type', 'ow_endless_temperature', 'ow_endless_group',
                          'ow_endless_battle_config', 'ow_endless_reset'):
                 pkts.append(endless.status(save, b'', c, cat))
-                pkts.append(endless.data(save, b'', c, cat))
-                pkts.append(ow_endless.data(save, b'', c, cat))
+                mode = save.reload().get('endless_runtime', {}).get('current_mode')
+                if mode == 1:
+                    pkts.append(endless.data(save, b'', c, cat))
+                elif mode == 2:
+                    pkts.append(ow_endless.data(save, b'', c, cat))
             elif opt in ('current_bosses', 'exboss_reset'):
                 for cmd_id in (608, 610):
                     r = init_compat.dispatch(cmd_id, save, b'', c, lambda _: None, cat)
@@ -261,8 +281,31 @@ def _push_gm_live(context, action, req):
                         pkts.append(r)
         elif action in ('resources', 'captain', 'avatar', 'grant', 'grant_template', 'replenish', 'preset'):
             pkts.append(core_login.main_data(save, b'', c))
-            pkts.append(core_login.avatar_data(save, g.ALL_AVATARS, c))
             pkts.append(core_login.equipment_data(save, g.ALL_EQUIPMENT, c))
+            pkts.append(core_login.avatar_data(save, g.ALL_AVATARS, c))
+            if action == 'preset' or (action == 'captain' and 'level' in req.get('values', {})):
+                # Invalidate the old account's login banner before guide/mission refresh.
+                state = save.reload()
+                pkts.append(newbie.snapshot(state, c))
+                # Refresh both welfare tabs without retrying a sign-in reward.
+                pkts.append(daily.signin_status_snapshot(state, c))
+                schedule = init_compat.dispatch(125, save, b'', c, lambda _: None, cat)
+                if schedule is not None:
+                    pkts.append(schedule)
+                if action == 'captain':
+                    pkts.append(core_login.stage_data(save, c.field(1, 0), c))
+                    chapters = init_compat.dispatch(231, save, b'', c, lambda _: None, cat)
+                    if chapters is not None:
+                        pkts.append(chapters)
+                    pkts.extend(extra_story.mode_updates(save.data, c, 0))
+            if action == 'preset':
+                pkts.extend((core_login.teams(save, b'', c),
+                             core_login.stage_data(save, c.field(1, 0), c),
+                             core_login.guides(save, b'', c),
+                             router.COMMANDS[112](save, b'', c, cat),
+                             router.COMMANDS[84](save, b'', c, cat),
+                             init_compat.medal_data(save, c),
+                             init_compat.player_card(save, {}, c, None)))
         elif action == 'mail':
             if 84 in router.COMMANDS:
                 pkts.append(router.COMMANDS[84](save, b'', c, cat))
@@ -294,5 +337,6 @@ def legacy(context, path, payload):
             result=presets_gm.reset_account(memory)
         else: raise ValueError('unknown operation')
         editor._publish(memory.data)
-        _push_gm_live(context, 'mail' if path == '/gm/mail' else 'grant', {})
+        action = 'preset' if path.startswith('/gm/preset/') else path.rsplit('/', 1)[-1]
+        _push_gm_live(context, action, {})
         return result

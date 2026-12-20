@@ -11,6 +11,78 @@ else:
 
 @unittest.skipUnless(os.environ.get('BH3_CG_BASE_APK'), 'requires B29 source assets')
 class StoryMovieTests(unittest.TestCase):
+    def test_story_trial_slots_match_original_tables(self):
+        from pathlib import Path
+        import runpy
+        import UnityPy
+        server = Path(__file__).resolve().parents[2] / 'server29'
+        battle = runpy.run_path(str(server / 'modules29/battle_stage.py'))
+        stages = battle['main_catalog']()['stages']
+        with ZipFile(os.environ['BH3_CG_BASE_APK']) as apk:
+            sf, = UnityPy.load(apk.read(cg.EXCEL)).files.values()
+        tables = {o.peek_name(): o.read_typetree()['itemList'] for o in sf.objects.values()
+                  if o.type.name == 'MonoBehaviour' and o.peek_name() in ('LevelTrialData', 'AvatarTrialData')}
+        suits = {r['ID']: r['avatarID'] for r in tables['AvatarTrialData']}
+        actual = {}
+        for r in tables['LevelTrialData']:
+            stage = stages.get(str(r['stageID']))
+            if stage is None:
+                continue
+            self.assertEqual((r['isAutoSelect'], r['isSaveTeam']), (1, 0))
+            self.assertEqual(stage['trial']['avatarList'], r['avatarList'])
+            self.assertEqual(stage['trial']['allowedPlayerAvatar'], r['allowedPlayerAvatar'])
+            actual.update({i: suits[i] for i in r['avatarList']})
+        self.assertEqual(actual, battle['STORY_TRIAL_AVATARS'])
+
+    def test_onboarding_targets_and_table_boundary(self):
+        import UnityPy
+        with ZipFile(os.environ['BH3_CG_BASE_APK']) as apk:
+            raw = apk.read(cg.EXCEL)
+        result = cg.onboarding_assets(raw)
+        before, = UnityPy.load(raw).files.values()
+        after, = UnityPy.load(result).files.values()
+        self.assertEqual(before.objects.keys(), after.objects.keys())
+        changed = {o.peek_name(): pid for pid, o in before.objects.items()
+                   if o.get_raw_data() != after.objects[pid].get_raw_data()}
+        self.assertEqual(set(changed), {'TutorialData', 'TutorialStepData', 'TextMap'})
+
+        def compare(table, key, allowed, additions=()):
+            def rows(sf):
+                values = sf.objects[changed[table]].read_typetree()['itemList']
+                result = {r[key]: r for r in values}
+                self.assertEqual(len(values), len(result))
+                return result
+            src, dst = rows(before), rows(after)
+            self.assertEqual([*src, *additions], list(dst))
+            self.assertEqual({k for k in src if src[k] != dst[k]}, allowed)
+            return dst
+
+        guides = compare('TutorialData', 'id', {1060, 1061, 1062, 1072, 1074})
+        self.assertEqual([guides[g]['triggerMinLevel'] for g in (1060, 1061, 1062, 1072, 1074)],
+                         [7, 7, 9, 9, 9])
+        for guide in (1061, 1074):
+            self.assertEqual([guides[guide][f] for f in ('triggerOnDoing', 'triggerOnFinish', 'triggerOnClose')],
+                             [1, 1, 1])
+        steps = compare('TutorialStepData', 'id', {10614, 10714, 10741})
+        reward = steps[guides[1061]['startStepID']]
+        self.assertEqual((reward['stepType'], reward['FinishOnStart'], reward['nextStepID']),
+                         (3, [1061], 10614))
+        self.assertEqual(steps[10713]['nextStepID'], 10714)
+        for step in (10614, 10714, 10741):
+            self.assertEqual((steps[step]['targetUIPath'], steps[step]['nextStepID']), ('', 0))
+        self.assertEqual(steps[10741]['FinishOnEnd'], [1074])
+        trials = ('雷电女王的鬼铠', '次元边界突破', '血色玫瑰', '神恩颂歌')
+        added = [f'Material{field}_{i}' for i in range(110081, 110085) for field in ('Title', 'Detail')]
+        text = compare('TextMap', 'ID', {'Tutorial_10614', 'Tutorial_10714', 'Tutorial_10741'}, added)
+        for i, name in enumerate(trials, 110081):
+            self.assertEqual(text[f'MaterialTitle_{i}']['Text'], f'{name}试用卡（3天）')
+            self.assertIn(f'试用「{name}」3天', text[f'MaterialDetail_{i}']['Text'])
+        self.assertIn('标配补给卡', text['Tutorial_10614']['Text'])
+        self.assertIn('试用关', text['Tutorial_10741']['Text'])
+        self.assertIn('汉娜（上）', text['Tutorial_10714']['Text'])
+        with self.assertRaises(ValueError):
+            cg.onboarding_assets(result)
+
     def patch(self, key, change):
         import UnityPy
         with ZipFile(os.environ['BH3_CG_BASE_APK']) as apk:

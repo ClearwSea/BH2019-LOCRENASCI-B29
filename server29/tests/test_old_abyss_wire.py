@@ -49,6 +49,7 @@ class OldAbyssWire(unittest.TestCase):
                     self.assertEqual(c.decode(dead[2][0])[4], [1])
                     inventory = [c.decode(row) for row in read(152)[1]]
                     self.assertIn({1:[70002], 2:[2]}, inventory)
+                    read(11)
                     send(141, c.field(1, aid))
                     self.assertEqual(read(142)[1], [1])
                     self.assertEqual(read(150), dead)
@@ -56,6 +57,8 @@ class OldAbyssWire(unittest.TestCase):
                     self.assertEqual(read(1202)[4], [43701])
                     late = c.decode(read(151)[1][0])
                     self.assertEqual(late, {**early, 10: [2]})
+                    read(11)
+                    read(27)
                     send(1201, c.field(1, 1))
                     self.assertNotIn(4, read(1202))
                     self.assertEqual(c.decode(read(151)[1][0]), late)

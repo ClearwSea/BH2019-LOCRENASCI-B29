@@ -210,6 +210,11 @@ class R11ServerTests(unittest.TestCase):
         self.assertNotEqual(router.dispatch(177, self.save, CODEC.field(1, vid), CODEC, self.catalog)[2], 0)
 
         # GrandKey: get (606 -> 201..204), levelup (853), breach (857), activate (859), reset (855), contrast (861)
+        state = self.save.reload()
+        for uid, wid in enumerate((20590, 20640, 21001), 99010):
+            state["weapons"].append(dict(unique_id=uid, id=wid, level=30, exp=0, is_protected=False))
+        state["materials"] = [dict(id=i, num=n) for i, n in ((5560, 50), (5561, 20), (7244, 50))]
+        self.save.commit()
         cmd, payload, rc = router.dispatch(606, self.save, b"", CODEC, self.catalog)
         self.assertEqual((cmd, rc), (607, 0))
         key_ids = [CODEC.decode(raw)[1][0] for raw in CODEC.decode(payload)[2]]
@@ -217,7 +222,8 @@ class R11ServerTests(unittest.TestCase):
         cmd, payload, rc = router.dispatch(853, self.save, CODEC.field(1, 201), CODEC, self.catalog)
         self.assertEqual((cmd, rc), (854, 0))
         self.assertEqual(CODEC.decode(payload)[3], [2])
-        cmd, payload, rc = router.dispatch(857, self.save, CODEC.field(1, 201), CODEC, self.catalog)
+        self.assertEqual(router.dispatch(853, self.save, CODEC.field(1, 201), CODEC, self.catalog)[2], 0)
+        cmd, payload, rc = router.dispatch(857, self.save, CODEC.field(1, 202), CODEC, self.catalog)
         self.assertEqual((cmd, rc), (858, 0))
         self.assertEqual(CODEC.decode(payload)[3], [1])
         sk = CODEC.field(1, 201) + CODEC.field(2, 20103)
@@ -227,7 +233,7 @@ class R11ServerTests(unittest.TestCase):
         self.assertEqual((cmd, rc), (856, 0))
         self.assertEqual(CODEC.decode(payload)[2], [201])
         cmd, payload, rc = router.dispatch(861, self.save, CODEC.field(1, 10), CODEC, self.catalog)
-        self.assertEqual((cmd, rc), (862, 0))
+        self.assertEqual((cmd, rc), (862, 1))
 
         # A fragment group is not a sweep row. Missing jobs cannot pay.
         self.assertEqual(router.dispatch(1205,self.save,CODEC.field(1,10101)+CODEC.field(2,101),CODEC,self.catalog)[2],1)
@@ -241,22 +247,29 @@ class R11ServerTests(unittest.TestCase):
             self.assertEqual((rsp_cmd, rc), (exp_rsp, exp_rc))
             self.assertEqual(CODEC.decode(payload)[1], [exp_rc])
 
-        # 2. P1-A: GrandKey pre-sync weapon unlock (20329 Lv.35 -> key 203 unlock_level >= 3) & 859 server-side end_time
+        # Only the tuned 29001 counts towards key 203. Verify 859 server-side end_time.
         state = self.save.reload()
         state.setdefault("weapons", []).append({"unique_id": 99001, "id": 20329, "level": 35, "exp": 0, "is_protected": False})
+        state["materials"] = [dict(id=i, num=1000) for i in (5560, 5561, 7244)]
         from modules29.presets_gm import replace_state
         replace_state(self.save, state)
         cmd, payload, rc = router.dispatch(606, self.save, b"", CODEC, self.catalog)
         self.assertEqual((cmd, rc), (607, 0))
         keys = {CODEC.decode(raw)[1][0]: CODEC.decode(raw) for raw in CODEC.decode(payload)[2]}
+        self.assertEqual(keys[203][3][0], 1)
+        self.assertEqual(router.dispatch(861, self.save, CODEC.field(1, 99001), CODEC, self.catalog)[2], 0)
+        cmd, payload, rc = router.dispatch(606, self.save, b"", CODEC, self.catalog)
+        keys = {CODEC.decode(raw)[1][0]: CODEC.decode(raw) for raw in CODEC.decode(payload)[2]}
         self.assertGreaterEqual(keys[203][3][0], 3)
+        for _ in range(2):
+            self.assertEqual(router.dispatch(853, self.save, CODEC.field(1, 203), CODEC, self.catalog)[2], 0)
         # 859 with raw_time=3 (hours) -> end_time = now + 10800s
         sk = CODEC.field(1, 203) + CODEC.field(2, 20303) + CODEC.field(3, 3)
         self.assertEqual(router.dispatch(859, self.save, CODEC.field(1, sk), CODEC, self.catalog)[2], 0)
         k203 = next(k for k in self.save.reload()["grand_keys"] if k["id"] == 203)
         self.assertGreater(k203["end_time"], 1_000_000_000)
-        # 861 contrast transforms 20329 -> 29001
-        self.assertEqual(router.dispatch(861, self.save, CODEC.field(1, 99001), CODEC, self.catalog)[2], 0)
+        # A second tuning of the same UID must fail.
+        self.assertEqual(router.dispatch(861, self.save, CODEC.field(1, 99001), CODEC, self.catalog)[2], 1)
         w = next(w for w in self.save.reload()["weapons"] if w["unique_id"] == 99001)
         self.assertEqual(w["id"], 29001)
 

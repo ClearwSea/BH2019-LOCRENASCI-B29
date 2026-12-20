@@ -42,10 +42,11 @@ def earn(ms, chips):
         ms['tech_exp'] = 0
 
 
-def reward(ms, reward):
+def reward(ms, reward, *, minimum=1):
     # Only newly earned chips contribute automatically. No deduction from old bags.
     # Offline floor for eligible HQ actions with no chip in the reward table.
-    earn(ms, max(1, sum(x.get('num', x.get('count', 0)) for x in reward.get('items',()) if x['id']==5402)))
+    chips = sum(x.get('num', x.get('count', 0)) for x in reward.get('items', ()) if x['id'] == 5402)
+    earn(ms, max(minimum, chips))
 
 
 def learn(ms, skill_id, finished):

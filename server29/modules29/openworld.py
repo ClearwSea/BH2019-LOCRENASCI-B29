@@ -2,9 +2,10 @@
 
 import json
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 import random
-from modules29 import world_tech, mecha
+from modules29 import world_tech, mecha, daily
 import time
 from functools import lru_cache
 from pathlib import Path
@@ -71,7 +72,7 @@ def _reward_transaction(response_id):
 
 
 def _grant_catalog_reward(state: dict, reward_id: int, catalog, c) -> bytes:
-    from modules29 import battle_stage, missions_mail
+    from modules29 import battle_stage
 
     rw = (ow_catalog()["rewards"].get(str(int(reward_id)))
           or battle_stage.R30_RULES["rewards"].get(str(int(reward_id))))
@@ -92,21 +93,13 @@ def _grant_catalog_reward(state: dict, reward_id: int, catalog, c) -> bytes:
         spec["items"] = items
     if not spec:
         return b""
-    return missions_mail.grant_earned(state, spec, catalog, c)
+    from modules29.daily import apply_timed_reward
+    return apply_timed_reward(state, spec, catalog, c)
 
 
 def _consume_materials(state: dict, costs: list[dict]) -> bool:
-    """Deduct material costs if player has them; offline-friendly (no hard block if missing)."""
-    if not costs:
-        return True
-    mats = {int(m["id"]): m for m in state.get("materials", ())}
-    for cost in costs:
-        mid = int(cost["id"])
-        num = int(cost["num"])
-        row = mats.get(mid)
-        if row and int(row.get("num", 0)) >= num:
-            row["num"] = int(row["num"]) - num
-    return True
+    from modules29 import home
+    return home.pay_cost(state, materials=((r["id"], r["num"]) for r in costs))
 
 
 def _default_map_state(map_id: int, captain_lv: int = 80) -> dict:
@@ -195,6 +188,71 @@ def _sync_map2_prereq(ow: dict, state: dict) -> None:
     _grant_starter_mechas(state)
 
 
+def _week_start(now):
+    # Monday 04:00 UTC+8, shared with duty missions.
+    day = daily.business_date(now)
+    monday = day - timedelta(days=day.weekday())
+    return int(datetime(monday.year, monday.month, monday.day, 4,
+                        tzinfo=timezone(timedelta(hours=8))).timestamp())
+
+
+def _remember_key_quests(ms):
+    # The generic reward may raise quest_level before the separate 614 claim.
+    finished = {q["id"] for q in ms["active_quests"] if q["status"] in (QUEST_FINISH, QUEST_CLOSE)}
+    pending = set(ms.get("pending_key_levels", ()))
+    for row in ow_catalog()["quest_levels"][str(ms["map_id"])].values():
+        if (row["level"] <= ms["quest_level"] and row["key_quest_id"] in finished
+                and row["key_quest_reward"]):
+            pending.add(row["level"])
+    ms["pending_key_levels"] = sorted(pending.difference(ms.get("claimed_key_quest_levels", ())))
+
+
+def _roll_week(ow):
+    week = _week_start(time.time())
+    md = ow["mecha_defense"]
+    # Legacy saves have no quest timestamp. Keep their receipts through
+    # the current week. Defense has its own dated entry evidence.
+    previous = ow.setdefault("week_start", week)
+    if week > previous:
+        for key in ("1", "2"):
+            ms = ow["maps"][key]
+            _remember_key_quests(ms)
+            ms["active_quests"] = [q for q in ms["active_quests"] if q["status"] != QUEST_CLOSE]
+            ms.update(select_quests=[], refresh_left_times=99, day_open_times=0, challenge_score=0)
+        ow["week_start"] = week
+    if week > previous or (0 < md.get("last_enter_time", 0) < week and not md.get("week_start")):
+        md.update(left_enter_times=5, reward_battle_active=False)
+    md["week_start"] = ow["week_start"]
+
+
+def _read_world(save):
+    # Persist a rollover even if the player only opens the map and exits.
+    with save.lock:
+        state = save.reload()
+        previous = state.get("openworld", {})
+        old = (previous.get("week_start"), previous.get("cook_day"), previous.get("active_map_id"))
+        ow = _ensure_ow(state)
+        if old != (ow["week_start"], ow["cook_day"], ow["active_map_id"]):
+            save.commit()
+        return ow
+
+
+def _unlocked(state, mid):
+    cfg = ow_catalog()["maps"].get(str(mid))
+    if not cfg or state["main"]["level"] < cfg["unlock_lv"]:
+        return False
+    required = cfg["unlock_story_id"]
+    return not required or required in state.get("openworld", {}).get("finish_story_ids", ())
+
+
+def _story_ready(state, cfg):
+    done = state["openworld"]["finish_story_ids"]
+    cycle = ow_catalog()["cycles"][str(cfg["cycle"])]
+    return (_unlocked(state, cfg["map_id"]) and state["main"]["level"] >= cycle["level"]
+            and (not cycle["need_story"] or cycle["need_story"] in done)
+            and all(sid in done for sid in cfg["pre_story"]))
+
+
 def _ensure_ow(state: dict) -> dict:
     captain_lv = int(state.get("main", {}).get("level", 1) or 1)
     ow = state.setdefault("openworld", {})
@@ -210,6 +268,19 @@ def _ensure_ow(state: dict) -> dict:
             base = _default_map_state(mid, captain_lv)
             for k, v in base.items():
                 maps[key].setdefault(k, v)
+            for k, v in base["boss_hunt"].items():
+                maps[key]["boss_hunt"].setdefault(k, v)
+        ms = maps[key]
+        # Old resets restored HP without removing the previous kill receipt.
+        hunt = ms["boss_hunt"]
+        dead = {b["boss_id"] for b in hunt["boss_list"] if b.get("left_hp") == 0}
+        hunt["killed_boss_id_list"] = [bid for bid in hunt["killed_boss_id_list"] if bid in dead]
+        # Invalid old cross-map jobs cannot be settled or occupy local slots.
+        if "quest_schema" not in ms:
+            valid = set(ow_catalog()["quests_by_map"][key])
+            for field in ("active_quests", "select_quests"):
+                ms[field] = [q for q in ms[field] if q.get("id") in valid]
+            ms["quest_schema"] = 1
     world_tech.normalize(maps["2"])
     # Enforce single active map (or 0 = both NONE for map-select screen)
     active_mid = ow.get("active_map_id")
@@ -217,14 +288,21 @@ def _ensure_ow(state: dict) -> dict:
         s1 = int(maps["1"].get("status", MAP_STATUS_NONE))
         s2 = int(maps["2"].get("status", MAP_STATUS_NONE))
         active_mid = 2 if (s2 == MAP_STATUS_ACTIVATE and s1 != MAP_STATUS_ACTIVATE) else 1
-    _set_active_map(ow, int(active_mid))
     ow.setdefault("finish_story_ids", [])
+    if active_mid == 2 and not _unlocked(state, 2):
+        active_mid = 0
+        maps["2"]["active_stage"] = None
+    _set_active_map(ow, int(active_mid))
     ow.setdefault("cur_stories", [])
     ow.setdefault("cooks", {})
+    day = daily.business_date(time.time()).isoformat()
+    if ow.setdefault("cook_day", day) < day:
+        ow.update(cook_day=day, cooks={})
     ow.setdefault("mecha_ports", [])
     ow.setdefault("mecha_teams", [{"mecha_list": []}, {"mecha_list": []}, {"mecha_list": []}])
     ow.setdefault("cur_mecha_team_index", 0)
     ow.setdefault("mecha_defense", {"last_enter_time": 0, "left_enter_times": 5, "last_rating": 0})
+    _roll_week(ow)
     ow.setdefault("gen_treasure_time", 0)
     state.setdefault("mechas", [])
     return ow
@@ -236,15 +314,18 @@ def _map_state(state: dict, map_id: int) -> dict:
     return ow["maps"][str(mid)]
 
 
-def _roll_select_quests(map_id: int, count: int = 5, exclude: set[int] | None = None) -> list[dict]:
+def _roll_select_quests(map_id: int, count: int = 5, exclude: set[int] | None = None,
+                        *, priority=None) -> list[dict]:
     cat = ow_catalog()
     pool = [qid for qid in cat["quests_by_map"].get(str(map_id), ()) if not exclude or qid not in exclude]
     if not pool:
-        pool = list(cat["quests_by_map"].get(str(map_id), ()))
-    if not pool:
         return []
     k = min(count, len(pool))
-    chosen = random.sample(pool, k)
+    if priority in pool and k:
+        pool.remove(priority)
+        chosen = [priority] + random.sample(pool, k - 1)
+    else:
+        chosen = random.sample(pool, k)
     result = []
     for pos, qid in enumerate(chosen, 1):
         qcfg = cat["quests"][str(qid)]
@@ -383,18 +464,16 @@ def get_new_openworld(save, body, c, catalog):
     """1051/1052 GetNewOpenworldReq/Rsp."""
     req = c.decode(body)
     data_type = _first_int(req, 1, 0)
-    state = save.reload()
-    ow = _ensure_ow(state)
-    now = int(time.time())
+    ow = _read_world(save)
     out = bytearray()
     out.extend(c.field(1, 0))  # retcode
     out.extend(c.field(2, data_type))
     for mid in (1, 2):
         ms = ow["maps"][str(mid)]
         out.extend(c.field(3, _encode_map_brief(ms, c)))
-    out.extend(c.field(4, now + _NOW_WEEK))  # next_refresh_time
-    out.extend(c.field(6, now & 0x7FFFFFFF))  # global_random_seed
-    out.extend(c.field(7, now + _NOW_WEEK * 4))  # close_time
+    out.extend(c.field(4, ow["week_start"] + _NOW_WEEK))  # next_refresh_time
+    out.extend(c.field(6, ow["week_start"] & 0x7FFFFFFF))  # global_random_seed
+    out.extend(c.field(7, ow["week_start"] + _NOW_WEEK * 4))  # close_time
     for cid, eat_num in sorted(ow.get("cooks", {}).items()):
         out.extend(c.field(8, c.field(1, int(cid)) + c.field(2, int(eat_num))))
     out.extend(c.field(9, 1))  # quest_theme_index
@@ -412,7 +491,7 @@ DIRAC_MAP = 301
 
 def _stage_map(state, mid):
     if mid != DIRAC_MAP:
-        return _map_state(state, mid)
+        return _map_state(state, mid) if _unlocked(state, mid) else None
     from . import ow_endless
     rt, _, _ = ow_endless._ensure_runtime(state)
     if rt is None:
@@ -435,15 +514,15 @@ def get_openworld_map(save, body, c, catalog):
         return 1054, out + c.field(9, MAP_STATUS_ACTIVATE), 0
     if mid not in (1, 2):
         return 1054, c.field(1, 1), 1
-    ms = _map_state(state, mid)
-    now = int(time.time())
+    ow = _read_world(save)
+    ms = ow["maps"][str(mid)]
     out = bytearray()
     out.extend(c.field(1, 0))  # retcode
     out.extend(c.field(2, mid))
     out.extend(c.field(3, int(ms["cycle"])))
     for eid in ms.get("finished_events", ()):
         out.extend(c.field(4, c.field(1, int(eid))))
-    out.extend(c.field(5, now & 0x7FFFFFFF))  # event_random_seed
+    out.extend(c.field(5, ow["week_start"] & 0x7FFFFFFF))  # event_random_seed
     sp = ms.get("spawn_point", "")
     if sp:
         out.extend(c.field(6, sp.encode("utf-8") if isinstance(sp, str) else sp))
@@ -469,6 +548,7 @@ def get_openworld_story(save, body, c, catalog):
     return 1056, bytes(out), 0
 
 
+@_reward_transaction(1060)
 def activate_openworld_map(save, body, c, catalog):
     """1059/1060 ActivateOpenworldMapReq/Rsp."""
     req = c.decode(body)
@@ -477,9 +557,11 @@ def activate_openworld_map(save, body, c, catalog):
         return 1060, c.field(1, 1) + c.field(2, mid), 1
     state = save.reload()
     ow = _ensure_ow(state)
+    if not _unlocked(state, mid):
+        return 1060, c.field(1, 1) + c.field(2, mid), 1
     _set_active_map(ow, mid)
     if mid == 2:
-        _sync_map2_prereq(ow, state)
+        _grant_starter_mechas(state)
     save.commit()
     return 1060, c.field(1, 0) + c.field(2, mid), 0
 
@@ -488,8 +570,7 @@ def get_openworld_legacy(save, body, c, catalog):
     """501/502 GetOpenworldReq/Rsp (legacy Sakura Samsara mirror)."""
     req = c.decode(body)
     data_type = _first_int(req, 1, 0)
-    state = save.reload()
-    ow = _ensure_ow(state)
+    ow = _read_world(save)
     ms = ow["maps"]["1"]
     now = int(time.time())
     out = bytearray()
@@ -502,13 +583,13 @@ def get_openworld_legacy(save, body, c, catalog):
         out.extend(c.field(5, _encode_story(row, c)))
     for eid in ms.get("finished_events", ()):
         out.extend(c.field(6, c.field(1, int(eid))))
-    out.extend(c.field(7, now & 0x7FFFFFFF))
-    out.extend(c.field(8, now + _NOW_WEEK))
+    out.extend(c.field(7, ow["week_start"] & 0x7FFFFFFF))
+    out.extend(c.field(8, ow["week_start"] + _NOW_WEEK))
     sp = ms.get("spawn_point", "Teleport_1")
     if sp:
         out.extend(c.field(9, sp.encode("utf-8") if isinstance(sp, str) else sp))
-    out.extend(c.field(11, now & 0x7FFFFFFF))
-    out.extend(c.field(12, now + _NOW_WEEK * 4))
+    out.extend(c.field(11, ow["week_start"] & 0x7FFFFFFF))
+    out.extend(c.field(12, ow["week_start"] + _NOW_WEEK * 4))
     out.extend(c.field(13, int(ms.get("has_take_finish_reward_cycle", 0))))
     for cid, eat_num in sorted(ow.get("cooks", {}).items()):
         out.extend(c.field(14, c.field(1, int(cid)) + c.field(2, int(eat_num))))
@@ -528,6 +609,7 @@ def get_activity_openworld(save, body, c, catalog):
     return 546, c.field(1, 0) + c.field(2, 0) + c.field(3, int(ow.get("gen_treasure_time", 0))), 0
 
 
+@_reward_transaction(548)
 def gen_activity_treasure(save, body, c, catalog):
     """547/548 GenActivityOpenworldTreasureReq/Rsp."""
     c.decode(body)
@@ -543,6 +625,7 @@ def gen_activity_treasure(save, body, c, catalog):
 # 2. Story & Cycle Progression Handlers
 # =====================================================================
 
+@_reward_transaction(504)
 def accept_story(save, body, c, catalog):
     """503/504 AcceptOpenworldStoryReq/Rsp."""
     req = c.decode(body)
@@ -554,12 +637,15 @@ def accept_story(save, body, c, catalog):
     ow = _ensure_ow(state)
     if sid in ow["finish_story_ids"]:
         return 504, c.field(1, 0) + c.field(2, sid), 0
+    if not _story_ready(state, cat["stories"][str(sid)]):
+        return 504, c.field(1, 1) + c.field(2, sid), 1
     if not any(int(r["story_id"]) == sid for r in ow["cur_stories"]):
         ow["cur_stories"].append({"story_id": sid, "story_progress": 0})
         save.commit()
     return 504, c.field(1, 0) + c.field(2, sid), 0
 
 
+@_reward_transaction(506)
 def set_story_progress(save, body, c, catalog):
     """505/506 SetOpenworldStoryProgressReq/Rsp."""
     req = c.decode(body)
@@ -572,9 +658,10 @@ def set_story_progress(save, body, c, catalog):
     state = save.reload()
     ow = _ensure_ow(state)
     row = next((r for r in ow["cur_stories"] if int(r["story_id"]) == sid), None)
-    if row is None:
-        row = {"story_id": sid, "story_progress": 0}
-        ow["cur_stories"].append(row)
+    if sid in ow["finish_story_ids"]:
+        return 506, c.field(1, 0) + c.field(2, sid), 0
+    if row is None or not _story_ready(state, scfg) or not 0 <= progress <= scfg["max_count"]:
+        return 506, c.field(1, 1) + c.field(2, sid), 1
     row["story_progress"] = min(int(scfg["max_count"]), max(int(row["story_progress"]), progress))
     save.commit()
     return 506, c.field(1, 0) + c.field(2, sid), 0
@@ -591,6 +678,10 @@ def take_story_reward(save, body, c, catalog):
         return 508, c.field(1, 1) + c.field(3, sid), 1
     state = save.reload()
     ow = _ensure_ow(state)
+    row = next((r for r in ow["cur_stories"] if r["story_id"] == sid), None)
+    if sid not in ow["finish_story_ids"] and (
+            not row or row["story_progress"] < scfg["max_count"] or not _story_ready(state, scfg)):
+        return 508, c.field(1, 1) + c.field(3, sid), 1
     ow["cur_stories"] = [r for r in ow["cur_stories"] if int(r["story_id"]) != sid]
     rw_wire = b""
     if sid not in ow["finish_story_ids"]:
@@ -628,9 +719,15 @@ def take_cycle_finish_reward(save, body, c, catalog):
     if not ccfg:
         return 542, c.field(1, 1) + c.field(3, mid) + c.field(4, cyc), 1
     state = save.reload()
-    ms = _map_state(state, mid if mid in (1, 2) else int(ccfg["map_id"]))
+    if mid != ccfg["map_id"] or not _unlocked(state, mid):
+        return 542, c.field(1, 1), 1
+    ms = _map_state(state, mid)
     rw_wire = b""
     if int(ms.get("has_take_finish_reward_cycle", 0)) < cyc:
+        previous = int(ms["has_take_finish_reward_cycle"])
+        expected = next((x for x in MAP_CYCLES[mid] if x > previous), None)
+        if cyc != expected or ccfg["end_story"] not in state["openworld"]["finish_story_ids"]:
+            return 542, c.field(1, 1), 1
         rid = int(ccfg.get("finish_reward", 0))
         if rid > 0:
             rw_wire = _grant_catalog_reward(state, rid, catalog, c)
@@ -669,16 +766,17 @@ def get_openworld_stage(save, body, c, catalog):
     return 512, bytes(out), 0
 
 
+@_reward_transaction(514)
 def stage_begin(save, body, c, catalog):
     """513/514 OpenworldStageBeginReq/Rsp."""
     from modules29 import dispatch_jobs
     req = c.decode(body)
-    avatars = _int_list(req, 1)
+    avatars = c.numeric_list(req, 1)
     area_id = _first_int(req, 2, 101)
     mid = _first_int(req, 3, DIRAC_MAP if 3011 <= area_id <= 3018 else (1 if area_id < 200 else 2))
     state = save.reload()
     ms = _stage_map(state, mid)
-    if ms is None or dispatch_jobs.unavailable(state, avatars):
+    if ms is None or not 1 <= len(avatars) <= 3 or not dispatch_jobs.team(state, avatars):
         return 514, c.field(1, 1), 1
     ms["active_stage"] = {"map_id": int(ms["map_id"]), "area_id": area_id, "avatar_ids": avatars}
     save.commit()
@@ -689,6 +787,7 @@ def stage_begin(save, body, c, catalog):
     return 514, bytes(out), 0
 
 
+@_reward_transaction(516)
 def stage_end(save, body, c, catalog):
     """515/516 OpenworldStageEndReq/Rsp."""
     req = c.decode(body)
@@ -700,6 +799,10 @@ def stage_end(save, body, c, catalog):
         return 516, c.field(1, 1), 1
     avatars = _decode_stage_avatars(req.get(4, ()), c)
     if avatars:
+        ids = {a["avatar_id"] for a in avatars}
+        roster = (ms.get("active_stage") or {}).get("avatar_ids", ())
+        if len(ids) != len(avatars) or not ids.issubset(roster):
+            return 516, c.field(1, 1), 1
         by_id = {int(a["avatar_id"]): a for a in ms.get("stage_avatars", ())}
         for row in avatars:
             by_id[int(row["avatar_id"])] = row
@@ -709,10 +812,19 @@ def stage_end(save, body, c, catalog):
     if 8 in req:
         ms["mecha_lost_sp"] = _first_int(req, 8, 0)
     ms["active_stage"] = None
+    if mid == DIRAC_MAP:
+        from . import ow_endless
+        rt = state["ow_endless_runtime"]
+        rt.pop("pending_card", None)
+        rt.pop("sea_area", None)
+        if rt.get("active_battle"):
+            rt["active_battle"] = None
+            ow_endless._clear_single_battle_buffs(rt)
     save.commit()
     return 516, c.field(1, 0) + c.field(2, end_status) + c.field(3, int(ms["map_id"])), 0
 
 
+@_reward_transaction(538)
 def report_spawn_point(save, body, c, catalog):
     """537/538 ReportOpenworldSpawnPointReq/Rsp."""
     req = c.decode(body)
@@ -742,12 +854,14 @@ def report_spawn_point(save, body, c, catalog):
 @_reward_transaction(510)
 def take_event_reward(save, body, c, catalog):
     """509/510 TakeOpenworldEventRewardReq/Rsp."""
-    from modules29 import battle_stage, missions_mail
+    from modules29 import battle_stage
 
     req = c.decode(body)
     eid = _first_int(req, 1, 0)
     mid = _first_int(req, 3, 1)
     state = save.reload()
+    if not _unlocked(state, mid):
+        return 510, c.field(1, 1), 1
     ms = _map_state(state, mid)
     if eid <= 0 or eid in ms["finished_events"]:
         return 510, c.field(1, 1), 1
@@ -766,8 +880,9 @@ def take_event_reward(save, body, c, catalog):
                 raise ValueError("unknown event item")
             items.append({"kind": kind, "id": iid, "count": num})
     if items:
-        missions_mail.grant_earned(state, {"items": items}, catalog, c)
-        world_tech.reward(ms, {"items": items})
+        from modules29.daily import apply_timed_reward
+        apply_timed_reward(state, {"items": items}, catalog, c)
+        world_tech.reward(ms, {"items": items}, minimum=0)
     save.commit()
     return 510, c.field(1, 0) + c.field(2, eid) + c.field(3, int(ms["map_id"])), 0
 
@@ -776,36 +891,62 @@ def take_event_reward(save, body, c, catalog):
 # 4. Exorcism Quests (驱魔委托) Handlers
 # =====================================================================
 
+def _quest_map(state, mid, qid=None):
+    if not _unlocked(state, mid):
+        raise ValueError("locked map")
+    if qid is not None and ow_catalog()["quests"].get(str(qid), {}).get("map_id") != mid:
+        raise ValueError("wrong quest map")
+    return _map_state(state, mid)
+
+
+def _offers(ms, refresh=False):
+    mid = ms["map_id"]
+    used = {q["id"] for q in ms["active_quests"]}
+    # Older clients could leave already closed IDs in the selection.
+    allowed = set(ow_catalog()["quests_by_map"][str(mid)]) - used
+    pool = [q for q in ms["select_quests"] if q["id"] in allowed]
+    if refresh or not pool:
+        # Offline rotation reserves one offer for the earliest available key
+        # quest. Never replace an existing offer when a client simply reopens.
+        paid = set(ms.get("claimed_key_quest_levels", ())) | set(ms.get("pending_key_levels", ()))
+        levels = ow_catalog()["quest_levels"][str(mid)].values()
+        priority = next((r["key_quest_id"] for r in sorted(levels, key=lambda r: r["level"])
+                         if r["level"] <= ms["quest_level"] and r["level"] not in paid
+                         and r["key_quest_reward"] and r["key_quest_id"] in allowed), None)
+        pool = _roll_select_quests(mid, 5, used, priority=priority)
+    ms["select_quests"] = pool
+    return pool
+
+
+@_reward_transaction(526)
 def open_quest(save, body, c, catalog):
     """525/526 OpenOpenworldQuestReq/Rsp."""
     req = c.decode(body)
     mid = _first_int(req, 1, 1)
     state = save.reload()
-    ms = _map_state(state, mid)
+    ms = _quest_map(state, mid)
     ms["quest_is_open"] = True
-    if not ms.get("select_quests"):
-        active_ids = {int(q["id"]) for q in ms.get("active_quests", ())}
-        ms["select_quests"] = _roll_select_quests(int(ms["map_id"]), 5, active_ids)
+    _offers(ms)
     save.commit()
     return 526, c.field(1, 0), 0
 
 
+@_reward_transaction(528)
 def get_select_quest(save, body, c, catalog):
     """527/528 GetOpenworldSelectQuestReq/Rsp."""
     req = c.decode(body)
     mid = _first_int(req, 1, 1)
     state = save.reload()
-    ms = _map_state(state, mid)
-    if not ms.get("select_quests"):
-        active_ids = {int(q["id"]) for q in ms.get("active_quests", ())}
-        ms["select_quests"] = _roll_select_quests(int(ms["map_id"]), 5, active_ids)
-        save.commit()
+    ms = _quest_map(state, mid)
+    _offers(ms)
+    save.commit()
     out = bytearray(c.field(1, 0))
     for q in ms["select_quests"]:
         out.extend(c.field(2, _encode_quest(q, c)))
     return 528, bytes(out), 0
 
 
+@_reward_transaction(530)
 def choose_quest(save, body, c, catalog):
     """529/530 ChooseOpenworldQuestReq/Rsp."""
     req = c.decode(body)
@@ -816,38 +957,39 @@ def choose_quest(save, body, c, catalog):
     if not qcfg:
         return 530, c.field(1, 1), 1
     state = save.reload()
-    ms = _map_state(state, mid)
-    if any(int(q["id"]) == qid for q in ms["active_quests"]):
-        existing = next(q for q in ms["active_quests"] if int(q["id"]) == qid)
+    ms = _quest_map(state, mid, qid)
+    existing = next((q for q in ms["active_quests"] if q["id"] == qid), None)
+    if existing:
+        if existing["status"] == QUEST_CLOSE:
+            return 530, c.field(1, 1), 1
         return 530, c.field(1, 0) + c.field(2, _encode_quest(existing, c)), 0
-    picked = next((q for q in ms.get("select_quests", ()) if int(q["id"]) == qid), None)
-    if picked is None:
-        picked = {
-            "id": qid,
-            "status": QUEST_DOING,
-            "buff_id": int(qcfg.get("buff_id", 0)),
-            "debuff_id": int(qcfg.get("debuff_id", 0)),
-            "position": len(ms["active_quests"]) + 1,
-            "finish_challenge_list": [],
-        }
-    else:
-        picked = dict(picked)
-        picked["status"] = QUEST_DOING
-        ms["select_quests"] = [q for q in ms["select_quests"] if int(q["id"]) != qid]
+    picked = next((q for q in ms["select_quests"] if q["id"] == qid), None)
+    live = [q for q in ms["active_quests"] if q["status"] != QUEST_CLOSE]
+    slots = cat["maps"][str(mid)]["quest_slot_num"]
+    used = sum(cat["quests"].get(str(q["id"]), {}).get("slot_cost", 1) for q in live)
+    cost = qcfg["stamina_cost"]
+    if (not picked or not ms["quest_is_open"] or used + qcfg["slot_cost"] > slots
+            or state["main"]["stamina"] < cost):
+        return 530, c.field(1, 1), 1
+    state["main"]["stamina"] -= cost
+    position = next(i for i in range(1, slots + 1) if all(q.get("position") != i for q in live))
+    ms["select_quests"].remove(picked)
+    picked.update(status=QUEST_DOING, charged=cost, position=position)
     ms["active_quests"].append(picked)
     save.commit()
     return 530, c.field(1, 0) + c.field(2, _encode_quest(picked, c)), 0
 
 
+@_reward_transaction(532)
 def refresh_quest(save, body, c, catalog):
     """531/532 RefreshOpenworldQuestReq/Rsp."""
     req = c.decode(body)
     mid = _first_int(req, 1, 1)
     state = save.reload()
-    ms = _map_state(state, mid)
-    active_ids = {int(q["id"]) for q in ms.get("active_quests", ())}
-    ms["select_quests"] = _roll_select_quests(int(ms["map_id"]), 5, active_ids)
-    ms["refresh_left_times"] = max(1, int(ms.get("refresh_left_times", 99)) - 1)
+    ms = _quest_map(state, mid)
+    if ms["refresh_left_times"] <= 0 or not _offers(ms, refresh=True):
+        return 532, c.field(1, 1), 1
+    ms["refresh_left_times"] -= 1
     save.commit()
     out = bytearray(c.field(1, 0))
     for q in ms["select_quests"]:
@@ -867,18 +1009,22 @@ def finish_quest(save, body, c, catalog):
     cost_time = _first_int(req, 3, 10)
     challenges = _int_list(req, 4)
     state = save.reload()
-    ms = _map_state(state, mid)
+    ms = _quest_map(state, mid, qid)
     q = next((x for x in ms.get("active_quests", ()) if int(x["id"]) == qid), None)
     if q is None or int(q.get("status", 0)) not in (QUEST_DOING, QUEST_FINISH):
         return 540, c.field(1, 1), 1
     if q.get("status") == QUEST_DOING:
-        from modules29 import daily, story_missions
+        from modules29 import story_missions
+        # Only completed work counts. Legacy jobs have no recorded debit.
+        daily.record_way(state, 17, q.get("charged", 0))
         story_missions.record_event(state, 266, mid)
         if mid == 1:
             daily.record_way(state, 101)
-    q["status"] = QUEST_FINISH
-    q["finish_challenge_list"] = challenges
-    save.commit()
+        q["status"] = QUEST_FINISH
+        q["finish_challenge_list"] = challenges
+        save.commit()
+    else:
+        challenges = q.get("finish_challenge_list", [])
     out = bytearray(c.field(1, 0))
     out.extend(c.field(2, qid))
     out.extend(c.field(3, cost_time))
@@ -896,23 +1042,24 @@ def take_quest_reward(save, body, c, catalog):
     cat = ow_catalog()
     qcfg = cat["quests"].get(str(qid))
     state = save.reload()
-    ms = _map_state(state, mid)
+    ms = _quest_map(state, mid, qid)
     old_lv = int(ms.get("quest_level", 1))
     rw_wire = b""
     q = next((x for x in ms.get("active_quests", ()) if int(x["id"]) == qid), None)
     if q is None or not qcfg:
         return 534, c.field(1, 1), 1
-    if q is not None:
-        if int(q.get("status", 0)) == QUEST_CLOSE:
-            return 534, c.field(1, 0) + c.field(4, 0) + c.field(5, int(ms.get("challenge_score", 0))) + c.field(6, old_lv), 0
-        if int(q.get("status", 0)) != QUEST_FINISH:
-            return 534, c.field(1, 1), 1
-        q["status"] = QUEST_CLOSE
-    if qcfg and int(qcfg.get("reward_id", 0)) > 0:
+    if q["status"] == QUEST_CLOSE:
+        return 534, c.field(1, 0) + c.field(4, 0) + c.field(5, ms["challenge_score"]) + c.field(6, old_lv), 0
+    if q["status"] != QUEST_FINISH:
+        return 534, c.field(1, 1), 1
+    q["status"] = QUEST_CLOSE
+    if qcfg["reward_id"] > 0:
         rw_wire = _grant_catalog_reward(state, int(qcfg["reward_id"]), catalog, c)
-    if mid == 2 and qcfg.get("map_id")==2:
-        world_tech.reward(ms, cat["rewards"].get(str(qcfg.get("reward_id")),{}))
-    add_star = max(1, int(qcfg.get("rarity", 1)) if qcfg else 1)
+    if mid == 2:
+        # Offline HQ research credit, never mint extra inventory chips.
+        minimum = max(1, (qcfg["stamina_cost"] + 4) // 5)
+        world_tech.reward(ms, cat["rewards"].get(str(qcfg["reward_id"]), {}), minimum=minimum)
+    add_star = max(1, qcfg["rarity"])
     ms["quest_star"] = int(ms.get("quest_star", 0)) + add_star
     # Level up adventure level if threshold met
     qlv_map = cat["quest_levels"].get(str(ms["map_id"]), {})
@@ -935,14 +1082,19 @@ def take_quest_reward(save, body, c, catalog):
     return 534, bytes(out), 0
 
 
+@_reward_transaction(536)
 def abandon_quest(save, body, c, catalog):
     """535/536 AbandonOpenworldQuestReq/Rsp."""
     req = c.decode(body)
     mid = _first_int(req, 1, 1)
     qid = _first_int(req, 2, 0)
     state = save.reload()
-    ms = _map_state(state, mid)
-    ms["active_quests"] = [q for q in ms.get("active_quests", ()) if int(q["id"]) != qid]
+    ms = _quest_map(state, mid, qid)
+    quest = next((q for q in ms["active_quests"] if q["id"] == qid), None)
+    if not quest or quest["status"] != QUEST_DOING:
+        return 536, c.field(1, 1), 1
+    state["main"]["stamina"] += quest.get("charged", 0)
+    ms["active_quests"].remove(quest)
     save.commit()
     return 536, c.field(1, 0), 0
 
@@ -954,17 +1106,14 @@ def take_key_quest_reward(save, body, c, catalog):
     mid = _first_int(req, 1, 1)
     cat = ow_catalog()
     state = save.reload()
-    ms = _map_state(state, mid)
-    level = int(ms["quest_level"])
-    cfg = cat["quest_levels"].get(str(ms["map_id"]), {}).get(str(level), {})
-    qid = int(cfg.get("key_quest_id", 0) or 0)
-    rid = int(cfg.get("key_quest_reward", 0) or 0)
-    quest = next((q for q in ms.get("active_quests", ()) if int(q["id"]) == qid), None)
-    claimed = ms.setdefault("claimed_key_quest_levels", [])
-    if not qid or not rid or not quest or int(quest.get("status", 0)) not in (QUEST_FINISH, QUEST_CLOSE) or level in claimed:
+    ms = _quest_map(state, mid)
+    _remember_key_quests(ms)
+    if not ms["pending_key_levels"]:
         return 615, c.field(1, 1), 1
+    level = ms["pending_key_levels"].pop(0)
+    rid = cat["quest_levels"][str(mid)][str(level)]["key_quest_reward"]
     rw_wire = _grant_catalog_reward(state, rid, catalog, c)
-    claimed.append(level)
+    ms.setdefault("claimed_key_quest_levels", []).append(level)
     save.commit()
     out = bytearray(c.field(1, 0))
     if rw_wire:
@@ -978,6 +1127,7 @@ def take_key_quest_reward(save, body, c, catalog):
 # 5. Peripheral Systems: Cooking, Tech Skills, Boss Hunt, Mecha
 # =====================================================================
 
+@_reward_transaction(544)
 def eat_cook(save, body, c, catalog):
     """543/544 EatOpenworldCookReq/Rsp."""
     req = c.decode(body)
@@ -990,9 +1140,13 @@ def eat_cook(save, body, c, catalog):
         return 544, c.field(1, 1), 1
     state = save.reload()
     ow = _ensure_ow(state)
-    ms = _map_state(state, mid)
-    _consume_materials(state, ccfg.get("costs", ()))
+    ms = _quest_map(state, mid)
     cooks = ow.setdefault("cooks", {})
+    if (ms["quest_level"] < ccfg["unlock_lv"]
+            or (avatar_id and not any(a["id"] == avatar_id and a["star"] for a in state["avatars"]))
+            or (ccfg["daily_times"] and cooks.get(str(cook_id), 0) >= ccfg["daily_times"])
+            or not _consume_materials(state, ccfg["costs"])):
+        return 544, c.field(1, 1), 1
     cooks[str(cook_id)] = int(cooks.get(str(cook_id), 0)) + 1
     eff = int(ccfg.get("effect_param", cook_id))
     if eff not in ms["cook_buffers"]:
@@ -1011,6 +1165,7 @@ def eat_cook(save, body, c, catalog):
     return 544, c.field(1, 0), 0
 
 
+@_reward_transaction(1058)
 def unlock_tech_skill(save, body, c, catalog):
     """1057/1058 UnlockOpenworldTechSkillReq/Rsp."""
     req = c.decode(body)
@@ -1031,14 +1186,17 @@ def unlock_tech_skill(save, body, c, catalog):
     return 1058, c.field(1, 0) + c.field(2, skill_id), 0
 
 
+@_reward_transaction(1713)
 def choose_boss(save, body, c, catalog):
     """1712/1713 ChooseOpenworldBossReq/Rsp."""
     req = c.decode(body)
     mid = _first_int(req, 1, 1)
     boss_id = _first_int(req, 2, 0)
     state = save.reload()
-    ms = _map_state(state, mid)
+    ms = _quest_map(state, mid)
     bh = ms["boss_hunt"]
+    if not any(b["boss_id"] == boss_id and b["left_hp"] > 0 for b in bh["boss_list"]):
+        return 1713, c.field(1, 1), 1
     bh["cur_boss_id"] = boss_id
     bh["last_choose_boss_time"] = int(time.time())
     bh["is_call_boss"] = True
@@ -1046,6 +1204,7 @@ def choose_boss(save, body, c, catalog):
     return 1713, c.field(1, 0) + c.field(2, int(ms["map_id"])) + c.field(3, boss_id), 0
 
 
+@_reward_transaction(1715)
 def update_boss_status(save, body, c, catalog):
     """1714/1715 UpdateOpenworldBossStatusReq/Rsp."""
     req = c.decode(body)
@@ -1054,31 +1213,38 @@ def update_boss_status(save, body, c, catalog):
     battle_time = _first_int(req, 3, 0)
     loc_idx = _first_int(req, 4, 1)
     state = save.reload()
-    ms = _map_state(state, mid)
+    ms = _quest_map(state, mid)
     bh = ms["boss_hunt"]
     cur_bid = int(bh.get("cur_boss_id", 0))
+    if not bh.get("is_call_boss") or req.get(2) != [left_hp]:
+        return 1715, c.field(1, 1), 1
     for b in bh.get("boss_list", ()):
-        if int(b["boss_id"]) == cur_bid or cur_bid == 0:
+        if int(b["boss_id"]) == cur_bid and 0 <= left_hp <= b["left_hp"]:
             b["left_hp"] = left_hp
+            b.pop("stage_reset", None)
             b["battle_time"] = battle_time
             b["location_idx"] = loc_idx
             if left_hp == 0 and int(b["boss_id"]) not in bh["killed_boss_id_list"]:
                 bh["killed_boss_id_list"].append(int(b["boss_id"]))
+                bh["is_call_boss"] = False
                 if battle_time > 0:
                     prev = int(b.get("min_kill_time", 0))
                     b["min_kill_time"] = battle_time if prev == 0 else min(prev, battle_time)
             break
+    else:
+        return 1715, c.field(1, 1), 1
     save.commit()
     return 1715, c.field(1, 0) + c.field(2, int(ms["map_id"])), 0
 
 
+@_reward_transaction(1717)
 def update_boss_search_time(save, body, c, catalog):
     """1716/1717 UpdateOpenworldBossSearchTimeReq/Rsp."""
     req = c.decode(body)
     mid = _first_int(req, 1, 1)
     search_time = _first_int(req, 2, 0)
     state = save.reload()
-    ms = _map_state(state, mid)
+    ms = _quest_map(state, mid)
     bh = ms["boss_hunt"]
     cur_bid = int(bh.get("cur_boss_id", 0))
     for b in bh.get("boss_list", ()):
@@ -1105,7 +1271,7 @@ def take_boss_reward(save, body, c, catalog):
     if mid not in (1, 2) or boss_id not in bh["killed_boss_id_list"] or not bcfg or int(bcfg.get("kill_reward_id", 0)) <= 0:
         return 1719, c.field(1, 1), 1
     for b in bh.get("boss_list", ()):
-        if int(b["boss_id"]) == boss_id and not b.get("is_take_kill_reward"):
+        if int(b["boss_id"]) == boss_id and b["left_hp"] == 0 and not b.get("is_take_kill_reward"):
             b["is_take_kill_reward"] = True
             if bcfg and int(bcfg.get("kill_reward_id", 0)) > 0:
                 rw_wire = _grant_catalog_reward(state, int(bcfg["kill_reward_id"]), catalog, c)
@@ -1181,32 +1347,49 @@ def get_boss_hunt_rank(save, body, c, catalog):
     return 1726, c.field(1, 0) + c.field(2, mid) + c.field(3, rank), 0
 
 
+def _reset_hunt(state, mid, boss_id):
+    hunt = _quest_map(state, mid)["boss_hunt"]
+    cfg = ow_catalog()["bosses"].get(str(boss_id))
+    row = next((b for b in hunt["boss_list"] if b["boss_id"] == boss_id), None)
+    if not cfg or not row:
+        raise ValueError("unknown boss")
+    killed = hunt["killed_boss_id_list"]
+    if boss_id in killed and not row.get("is_take_kill_reward") and cfg["kill_reward_id"]:
+        raise ValueError("claim kill reward first")
+    hunt["killed_boss_id_list"] = [bid for bid in killed if bid != boss_id]
+    row.update(left_hp=cfg["base_hp"], battle_time=0, min_kill_time=0,
+               is_take_kill_reward=False, boss_killed_avatar_list=[])
+    if hunt["cur_boss_id"] == boss_id:
+        hunt["is_call_boss"] = False
+    return row
+
+
+@_reward_transaction(1729)
 def reset_boss(save, body, c, catalog):
     """1728/1729 ResetOpenworldBossReq/Rsp."""
     req = c.decode(body)
     mid = _first_int(req, 1, 1)
     boss_id = _first_int(req, 2, 0)
-    cat = ow_catalog()
-    state = save.reload()
-    ms = _map_state(state, mid)
-    bh = ms["boss_hunt"]
-    bcfg = cat["bosses"].get(str(boss_id), {})
-    base_hp = int(bcfg.get("base_hp", 30000))
-    for b in bh.get("boss_list", ()):
-        if int(b["boss_id"]) == boss_id:
-            b["left_hp"] = base_hp
-            b["battle_time"] = 0
-            b["is_take_kill_reward"] = False
-            break
+    _reset_hunt(save.reload(), mid, boss_id)
     save.commit()
-    return 1729, c.field(1, 0) + c.field(2, int(ms["map_id"])) + c.field(3, boss_id), 0
+    return 1729, c.field(1, 0) + c.field(2, mid) + c.field(3, boss_id), 0
 
 
+@_reward_transaction(595)
 def reset_stage_boss(save, body, c, catalog):
     """594/595 ResetOpenworldStageBossReq/Rsp."""
     req = c.decode(body)
     boss_id = _first_int(req, 1, 0)
-    return 595, c.field(1, 0) + c.field(2, boss_id) + c.field(3, 1), 0
+    # Legacy 594 only supplies a boss ID. Use the active map, never map 1
+    # by default when no map is selected. OpenWorldBossLevelData.LevelAfterReset.
+    state = save.reload()
+    row = _reset_hunt(state, _ensure_ow(state)["active_map_id"], boss_id)
+    if not row.get("stage_reset"):
+        level = min(20, max(1, row.get("boss_level", 1)))
+        row["boss_level"] = min(level, max(3, level - 3))
+        row["stage_reset"] = True
+    save.commit()
+    return 595, c.field(1, 0) + c.field(2, boss_id) + c.field(3, row["boss_level"]), 0
 
 
 # --- Schicksal HQ Mecha (天命机甲) ---
@@ -1229,17 +1412,9 @@ def make_mecha(save, body, c, catalog):
     hq = _ensure_ow(state)['maps']['2']
     if not pcfg or hq['tech_level'] < pcfg['unlock_lv']:
         raise ValueError('locked paper')
-    for cost in pcfg['costs']:
-        stack = next((m for m in state['materials'] if m['id']==cost['id']), None)
-        if not stack or stack['num'] < cost['num']:
-            raise ValueError('insufficient materials')
-        stack['num'] -= cost['num']
-    mechs = cat.get("mechs", [])
-    if not mechs:
+    pool = [m for m in cat["mechs"] if mecha.RECIPES[m["id"]][0] in mecha.PAPER_FAMILIES[paper_id]]
+    if not pool or not _consume_materials(state, pcfg["costs"]):
         return 1644, c.field(1, 1), 1
-    # Prefer higher rarity for higher paper_id
-    target_rarity = min(4, max(1, paper_id))
-    pool = [m for m in mechs if int(m.get("rarity", 1)) >= target_rarity] or mechs
     chosen = random.choice(pool)
     uid = _next_mecha_uid(state)
     state['last_mecha_uid'] = uid
@@ -1265,22 +1440,35 @@ def get_mecha_team(save, body, c, catalog):
     return 1624, bytes(out), 0
 
 
+@_reward_transaction(1622)
 def set_mecha_team(save, body, c, catalog):
     """1621/1622 OpenworldSetMechaTeamReq/Rsp."""
     req = c.decode(body)
     team_index = _first_int(req, 1, 0)
     set_battle = _first_int(req, 3, 0)
-    members = []
-    for raw in req.get(2, ()):
-        if not isinstance(raw, (bytes, bytearray)):
-            continue
-        d = c.decode(raw)
-        members.append({
-            "pos": _first_int(d, 1, 1),
-            "mecha_unique_id": _first_int(d, 2, 0),
-        })
+    if (req.get(1, [0]) != [team_index] or not 0 <= team_index < 3
+            or req.get(3, [0]) != [set_battle] or set_battle not in (0, 1)
+            or len(req.get(2, ())) > 5):
+        raise ValueError("invalid team")
     state = save.reload()
     ow = _ensure_ow(state)
+    members = []
+    slots, used = set(), set()
+    for raw in req.get(2, ()):
+        if not isinstance(raw, (bytes, bytearray)):
+            raise ValueError("malformed member")
+        d = c.decode(raw)
+        pos, uid = _first_int(d, 1), _first_int(d, 2)
+        if (d.get(1) != [pos] or d.get(2, [0]) != [uid]
+                or pos not in range(1, 6) or pos in slots):
+            raise ValueError("invalid team position")
+        slots.add(pos)
+        if not uid:
+            continue
+        if uid in used or not any(m["unique_id"] == uid for m in state["mechas"]):
+            raise ValueError("unknown or duplicate mecha")
+        used.add(uid)
+        members.append({"pos": pos, "mecha_unique_id": uid})
     teams = ow["mecha_teams"]
     while len(teams) <= team_index:
         teams.append({"mecha_list": []})
@@ -1316,8 +1504,7 @@ def set_mecha_port(save, body, c, catalog):
 def get_mecha_defense(save, body, c, catalog):
     """1635/1636 GetOpenworldMechaDefenseReq/Rsp."""
     c.decode(body)
-    state = save.reload()
-    ow = _ensure_ow(state)
+    ow = _read_world(save)
     md = ow["mecha_defense"]
     md_wire = (
         c.field(1, int(md.get("last_enter_time", 0)))
@@ -1327,6 +1514,7 @@ def get_mecha_defense(save, body, c, catalog):
     return 1636, c.field(1, 0) + c.field(2, md_wire), 0
 
 
+@_reward_transaction(1626)
 @_reward_transaction(1626)
 def mecha_defense_begin(save, body, c, catalog):
     """1625/1626 OpenworldMechaDefenseBeginReq/Rsp."""
@@ -1373,6 +1561,7 @@ def mecha_defense_end(save, body, c, catalog):
     if not tiers:
         raise ValueError("missing mecha reward tier")
     _, rating, reward_id = max(tiers)
+    md["best_rating"] = min(md.get("best_rating") or md.get("last_rating") or rating, rating)
     md["last_rating"] = rating
     rw_wire = _grant_catalog_reward(state, reward_id, catalog, c)
     save.commit()
@@ -1514,25 +1703,34 @@ def gm_apply(state: dict, option: str, value) -> dict:
         return gm_status(state)
 
     if option == "ow_reset_quests":
-        mids = (1, 2) if value in (None, True, 0) else (int(value),)
+        if value is True or value is None or type(value) is int and value == 0:
+            mids = (1, 2)
+        elif type(value) is int and value in (1, 2):
+            mids = (value,)
+        else:
+            raise ValueError("invalid map_id")
         for mid in mids:
-            if mid not in (1, 2):
-                raise ValueError("invalid map_id")
             ms = ow["maps"][str(mid)]
-            ms["active_quests"] = []
-            ms["select_quests"] = _roll_select_quests(mid, 5)
+            # Refreshing offers must not erase either kind of earned reward.
+            _remember_key_quests(ms)
+            ms["active_quests"] = [q for q in ms["active_quests"] if q["status"] == QUEST_FINISH]
+            _offers(ms, refresh=True)
             ms["refresh_left_times"] = 99
             ms["day_open_times"] = 0
             ms["stage_avatars"] = []
             ms["mecha_lost_hp"] = 0
             ms["mecha_lost_sp"] = 0
             ms["finished_events"] = []
-        ow["cooks"] = {}
-        ow["mecha_defense"]["left_enter_times"] = 5
+        if len(mids) == 2:
+            ow["cooks"] = {}
+        if 2 in mids:
+            ow["mecha_defense"]["left_enter_times"] = 5
         return gm_status(state)
 
     if option == "ow_reset_map":
-        mid = int(value) if value in (1, 2) else 1
+        if type(value) is not int or value not in (1, 2):
+            raise ValueError("invalid map_id")
+        mid = value
         captain_lv = int(state.get("main", {}).get("level", 1) or 1)
         ow["maps"][str(mid)] = _default_map_state(mid, captain_lv)
         ow["finish_story_ids"] = [
@@ -1544,11 +1742,10 @@ def gm_apply(state: dict, option: str, value) -> dict:
             if int(cat["stories"].get(str(r["story_id"]), {}).get("map_id", 0)) != mid
         ]
         if mid == 2:
-            # Keep Sakura story 308 prerequisite so Map 2 stays enterable
-            for sid in _stories_before_cycle(2, 11):
-                if sid not in ow["finish_story_ids"]:
-                    ow["finish_story_ids"].append(sid)
-            ow["finish_story_ids"].sort()
+            world_tech.initialize(ow["maps"]["2"])
+        elif ow["active_map_id"] == 2 and not _unlocked(state, 2):
+            _set_active_map(ow, 0)
+            ow["maps"]["2"]["active_stage"] = None
         return gm_status(state)
 
     raise ValueError(f"unsupported OpenWorld GM option: {option}")

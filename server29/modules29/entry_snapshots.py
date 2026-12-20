@@ -193,7 +193,7 @@ def gameplay_entry(cmd, save, request, codec, note_open):
         if cmd == 1251:
             return ow_endless.data(save, b'', codec, None)
         return endless.data(save, b'', codec, None)
-    if cmd in (608, 610) and key not in snapshot:
+    if cmd in (608, 610) and (key not in snapshot or 'exboss_runtime' in saved):
         from modules29 import exboss
         if request:
             return unavailable('entry request does not match saved snapshot')

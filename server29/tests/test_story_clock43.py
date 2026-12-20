@@ -48,6 +48,9 @@ class StoryClock(unittest.TestCase):
         self.assertEqual(self.ctx.save.reload()['stages'][1]['enter_times'],0)
 
     def test_fixed_exp_only(self):
+        state = self.ctx.save.reload()
+        state['stages'].extend(dict(id=sid, progress=1) for sid in range(10102, 10106))
+        self.ctx.save.commit()
         sid=g.field(1,10106)
         key=self.call(43,sid+g.field(2,101))[6][0]
         for xp in (47,45,46):

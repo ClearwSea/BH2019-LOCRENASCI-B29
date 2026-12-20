@@ -1,5 +1,6 @@
 """Local 2.9 shop, GM shelves and gift mall."""
 from modules29.resource_recovery import equipment_limit
+from collections import Counter
 from copy import deepcopy
 from modules29 import daily, presets_gm
 import json
@@ -296,11 +297,12 @@ def _grant_dress(state: dict, dress_id: int) -> None:
 
 
 def _grant_furniture(state: dict, furn_id: int, num: int) -> None:
+    from modules29.home_full import _furniture_count
     dorm = state.setdefault("dormitory", {})
     depot = dorm.setdefault("depot", {})
     cur = int(depot.get(str(furn_id), 0))
     limit = FURNITURE_LIMITS.get(furn_id, 99)
-    if limit and cur + num > limit:
+    if limit and _furniture_count(dorm, furn_id) + num > limit:
         raise ValueError("furniture_limit")
     depot[str(furn_id)] = cur + num
     for field in ("furniture_id_list", "has_unlock_furniture_id_list"):
@@ -452,9 +454,9 @@ def buy_goods(save, body, c, catalog):
     def fail(rc: int):
         return 204, c.field(1, rc) + c.field(2, sid) + c.field(3, gid), rc
 
-    coupon_id = req.get(3, [0])[0] if isinstance(req.get(3, [0])[0], int) else 0
-    coupon_num = req.get(4, [0])[0] if isinstance(req.get(4, [0])[0], int) else 0
-    mcoin_coupon_id = req.get(5, [0])[0] if isinstance(req.get(5, [0])[0], int) else 0
+    if any(len(req[tag]) != 1 or type(req[tag][0]) is not int for tag in (3, 4, 5) if tag in req):
+        return fail(RET_COUPON_ERROR)
+    coupon_id, coupon_num, mcoin_coupon_id = (req.get(tag, [0])[0] for tag in (3, 4, 5))
 
     row = GOODS.get(gid)
     if sid not in SHELVES or row is None:
@@ -482,6 +484,10 @@ def buy_goods(save, body, c, catalog):
         if mcoin_coupon_id > 0:
             if inv.get(mcoin_coupon_id, {}).get("num", 0) < 1:
                 return fail(RET_COUPON_LACK)
+        # No 2.9 reduction formula is available. Never consume a coupon at
+        # full price or let its ID double as a second deduction of the cost.
+        if coupon_id or coupon_num or mcoin_coupon_id:
+            return fail(RET_COUPON_ERROR)
 
         # Compute effective price (ShopGoodsPriceRate + Discount)
         price = effective_price(row, count)
@@ -489,20 +495,19 @@ def buy_goods(save, body, c, catalog):
         for key in ("hcoin", "scoin", "mcoin"):
             if int(main.get(key, 0)) < price[key]:
                 return fail(RET_MONEY_LACK)
+        costs = Counter()
         for cid, cnum in price["cost_items"]:
+            costs[cid] += cnum
+        for cid, cnum in costs.items():
             if inv.get(cid, {}).get("num", 0) < cnum:
                 return fail(RET_MONEY_LACK)
 
-        # Deduct currencies & cost items & coupons
+        # Deduct currencies and aggregated cost items.
         for key in ("hcoin", "scoin", "mcoin"):
             if price[key]:
                 main[key] = int(main.get(key, 0)) - price[key]
-        for cid, cnum in price["cost_items"]:
+        for cid, cnum in costs.items():
             inv[cid]["num"] -= cnum
-        if coupon_id > 0:
-            inv[coupon_id]["num"] -= max(1, coupon_num)
-        if mcoin_coupon_id > 0:
-            inv[mcoin_coupon_id]["num"] -= 1
 
         # Grant target item
         try:
@@ -528,8 +533,7 @@ def buy_goods(save, body, c, catalog):
         else:
             rt["daily_records"][f"{sid}:{gid}"] = new_count
 
-        save.data = state
-        save.commit()
+        presets_gm.replace_state(save, state)
 
         rsp = b"".join(
             c.field(t, v)

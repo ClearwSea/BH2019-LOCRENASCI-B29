@@ -19,6 +19,11 @@ class MainStoryDropTests(unittest.TestCase):
         self.path = self.root / "save.json"
         self.path.write_bytes((FIXTURES / "save_v29_lv80.json").read_bytes())
         self.ctx = Context(self.root, self.path)
+        # 10134 needs 10133 and 56 normal chapter-one medals.
+        state = self.ctx.save.reload()
+        state['stages'] = [dict(id=i, progress=1, challenge_index_list=[0,1,2])
+                           for i in range(10101, 10134)]
+        self.ctx.save.commit()
         self.stage_id = 10134
 
     def begin(self):
@@ -107,9 +112,9 @@ class MainStoryDropTests(unittest.TestCase):
                 with patch.object(battle_stage.secrets, "randbelow", side_effect=[48, eligible.index(fragment)]):
                     self.assertEqual(battle_stage._draw_main_story_repeat(display)[0]["item_id"], fragment)
         self.assertEqual((stage_count, len(fragment_ids)), (75, 19))
-        with patch.object(battle_stage.secrets, "randbelow", return_value=50):
+        with patch.object(battle_stage.secrets, "randbelow", return_value=75):
             self.assertEqual(battle_stage._draw_main_story_repeat([4001, 30001]), [])
-        with patch.object(battle_stage.secrets, "randbelow", side_effect=[49, 0]):
+        with patch.object(battle_stage.secrets, "randbelow", side_effect=[74, 0]):
             self.assertEqual(battle_stage._draw_main_story_repeat([4001, 30001])[0]["item_id"], 30001)
 
     def test_first_clear_at_fragment_limit_preserves_progress(self):

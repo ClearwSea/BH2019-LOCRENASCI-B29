@@ -1,5 +1,6 @@
 """Full Main Story (Ch.1~11, 628 stages) battle, drops, act rewards, and plot/trial handlers."""
 from copy import deepcopy
+from functools import lru_cache
 from pathlib import Path
 import hashlib
 import hmac
@@ -8,6 +9,17 @@ import secrets
 import time
 
 R30_RULES = json.loads((Path(__file__).resolve().parents[1] / "fixtures/r30_catalog.json").read_text(encoding="utf8"))
+
+# The pinned catalog has 92 unambiguous samples. Resolve the other five against
+# JP AvatarSampleData by material ID. 110013 is explicitly 7 days (120302 is
+# absent). 110081-84 have no localized duration. Use 3 days offline, matching
+# 110095 / 1102013, the other card of this series with a translated title.
+TRIAL_CARDS = {int(k): v for k, v in R30_RULES["cards"].items()}
+for _mid, _avatar, _days in ((110013, 203, 7), (110081, 204, 3), (110082, 304, 3),
+                              (110083, 404, 3), (110084, 504, 3)):
+    _sample = R30_RULES["unresolved"][str(_mid)]["sample"]
+    TRIAL_CARDS[_sample] = dict(material=_mid, avatar=_avatar, days=_days, minimum=0, maximum=80)
+TRIAL_SAMPLES = {card["material"]: sample for sample, card in TRIAL_CARDS.items()}
 
 _CATALOG_PATH = Path(__file__).resolve().parent.parent / "fixtures" / "stage_main_catalog.json"
 _MAIN_CATALOG = None
@@ -26,6 +38,14 @@ def main_catalog() -> dict:
                 raise ValueError(f"Unexpected B29 act thresholds {key}")
             for tier, limit in zip(tiers, limits):
                 tier["num"] = limit
+        # Only 20703 / 30703 exist in these acts. Scale the two-stage template
+        # to the three available medals, preserving the original reward indices.
+        for key in ("702:2", "702:3"):
+            tiers = catalog["act_challenges"][key]["tiers"]
+            if [t["num"] for t in tiers] != [2, 4, 6]:
+                raise ValueError(f"Unexpected B29 act thresholds {key}")
+            for tier in tiers:
+                tier["num"] //= 2
         _MAIN_CATALOG = catalog
     return _MAIN_CATALOG
 
@@ -37,12 +57,12 @@ def normalize_main_completion(state):
         meta = stages.get(str(saved.get("id")))
         if not meta:
             continue
-        progress = saved.get("progress", 0)
-        if type(progress) is not int or not 0 <= progress <= meta["maxProgress"]:
-            continue
-        complete = progress == meta["maxProgress"] and progress > 0
+        complete = main_clear(saved, meta)
         if complete or "is_done" in saved:
             saved["is_done"] = complete
+    finished = completed_chapters(state)
+    if finished or "finished_chapter_list" in state:
+        state["finished_chapter_list"] = finished
 
 
 def chapter_one_floor(state, winning=0):
@@ -65,9 +85,95 @@ def chapter_one_floor(state, winning=0):
     return grant_captain_exp(main, gap, earned=True) if gap > 0 else 0
 
 
+def _interpolate_exp(anchors):
+    """Minimum cumulative captain EXP after n clears, between real level gates."""
+    from modules29.resource_recovery import PLAYER_LEVELS
+    points = [(n, sum(PLAYER_LEVELS[i]["exp"] for i in range(1, level)))
+              for n, level in sorted(anchors.items())]
+    targets = dict(points)
+    for (start, previous), (count, total) in zip(points, points[1:]):
+        for n in range(start + 1, count):
+            targets[n] = previous + (total - previous) * (n - start) // (count - start)
+    return targets
+
+
+@lru_cache(maxsize=1)
+def _story_curves():
+    # Walk backwards from the highest normal gate. Chapter 8-11 entry points
+    # and optional branches are intentionally not shortcuts to level 41.
+    stages = main_catalog()["stages"]
+    path = []
+    sid = 10701
+    while sid != 10115:
+        if sid in path:
+            raise ValueError("cyclic story route")
+        path.append(sid)
+        sid, = stages[str(sid)]["preLevelID"]
+    path.reverse()
+    anchors = {}
+    for n, sid in enumerate(path):
+        level = stages[str(sid)]["unlockPlayerLevel"]
+        if not anchors or level > max(anchors.values()):
+            anchors[n] = level
+    normal = _interpolate_exp(anchors)
+    ceiling = max(anchors.values())
+    # Advance the two higher difficulties independently. A branch with a
+    # medal requirement must never be mandatory for another level gate.
+    curves = []
+    for mode in (2, 3):
+        levels = {r["levelId"]: r["unlockPlayerLevel"] for r in stages.values()
+                  if r["difficulty"] == mode and not r["unlockStarNum"]}
+        gates = {sum(lv < gate for lv in levels.values()): gate
+                 for gate in sorted(set(levels.values())) if gate > ceiling}
+        # Begin the ramp at the last level band below the normal ceiling.
+        lower = max(lv for lv in levels.values() if lv <= ceiling)
+        gates[sum(lv < lower for lv in levels.values())] = ceiling
+        curves.append((frozenset(levels), _interpolate_exp(gates)))
+    return tuple(path[:-1]), normal, curves
+
+
+def story_exp_floor(state, winning=0):
+    """Offline catch-up. Claims, previous bonuses and ordinary EXP count toward one floor."""
+    from modules29.resource_recovery import PLAYER_LEVELS, grant_captain_exp
+    main = state["main"]
+    stages = main_catalog()["stages"]
+    done = {r["id"] for r in state.get("stages", ())
+            if str(r["id"]) in stages and main_clear(r, stages[str(r["id"])])}
+    done.add(winning)
+    path, normal, curves = _story_curves()
+    target = 0
+    if 10115 in done:
+        count = next((i for i, sid in enumerate(path) if sid not in done), len(path))
+        if count:
+            target = normal[count]
+    for ids, targets in curves:
+        count = len(ids.intersection(done))
+        target = max(target, targets.get(min(count, max(targets)), 0))
+    gap = target - sum(PLAYER_LEVELS[i]["exp"] for i in range(1, main["level"])) - main.get("exp", 0)
+    return grant_captain_exp(main, gap, earned=True) if gap > 0 else 0
+
+
+def _first_clear_rates(row):
+    """Combat training and coin multipliers. Do not change client report limits."""
+    if row["difficulty"] == 2:
+        return 4, 2
+    if row["difficulty"] == 3:
+        return 6, 2
+    # Chapters 2-4 have little or no guaranteed character EXP material.
+    return {1: (1, 1), 2: (5, 1), 3: (8, 2), 4: (8, 2)}.get(row["chapterId"], (5, 2))
+
+
 def limited_story(stage_id):
     row = main_catalog()["stages"].get(str(stage_id))
     return row and row["difficulty"] in (2, 3) and 0 < row["enterTimes"] < 99
+
+
+def _daily_limit(row):
+    # Most weekday stages share an activity pool. Two also list a per-stage cap.
+    if row and (row.get("isChallenge") or limited_story(row["levelId"])
+                or (row.get("isWeekday") and 0 < row["enterTimes"] < 99)):
+        return int(row["enterTimes"])
+    return 0
 
 
 def rollover_attempts(state, *, entering=False):
@@ -78,7 +184,8 @@ def rollover_attempts(state, *, entering=False):
     if previous >= today:
         return False
     fields = ("enter_times", "reset_times", "assist_enter_times")
-    spent = [r for r in state["stages"] if limited_story(r["id"]) and any(r.get(k) for k in fields)]
+    spent = [r for r in state["stages"] if any(r.get(k) for k in fields)
+             and _daily_limit(stage_config(r["id"]))]
     if not (spent or previous or entering):
         return False
     if previous:
@@ -133,12 +240,66 @@ def _classify_item(item_id: int):
     return None
 
 
+def _training_drops(stage_id, display, plan, first_clear):
+    """Offline quantities for listed hard/nightmare farming routes only.
+
+    Include each guarantee in the entry plan so combat, sweeps and the
+    settlement validator agree. Never multiply a stage's separate bonus rows.
+    """
+    row = main_catalog()["stages"].get(str(stage_id))
+    if not row or row["difficulty"] not in (2, 3):
+        return plan
+    nightmare = row["difficulty"] == 3
+    for iid in dict.fromkeys(display):
+        kind = _classify_item(iid)
+        if kind == "avatar_fragment":
+            # 302 is the base for 311. Two hard stages plus the seven
+            # existing act shards cover the 30-shard unlock before nightmare.
+            amount = 12 if iid == 10302 and not nightmare else (5 if nightmare else 3)
+            repeat = 2 if nightmare else 1
+        elif kind != "material":
+            continue
+        elif iid == 9004:
+            amount, repeat = (18, 6) if nightmare else (12, 4)
+        elif iid == 9003:
+            amount, repeat = (6, 3) if nightmare else (4, 2)
+        elif iid in (4004, 4008, 4012):
+            amount, repeat = 1, 0
+        elif 5005 <= iid <= 5024:
+            amount, repeat = (4 if nightmare else 3), 1
+        elif 1003 <= iid <= 1008:
+            amount, repeat = (4 if nightmare else 3) + int(iid >= 1006), 2
+        else:
+            continue
+        if first_clear:
+            base = next((d for d in plan if d["item_id"] == iid), None)
+            if base:
+                if 1003 <= iid <= 1008:
+                    base["num"] *= amount
+                else:
+                    base["num"] = max(base["num"], amount)
+                continue
+        else:
+            amount = repeat
+        if amount:
+            plan.append(dict(item_id=iid, level=1, num=amount, is_stage_clear_drop=1))
+    return plan
+
+
+def _display_items(row):
+    # A zero in the archive means no item. Sending it in 61 creates an
+    # unresolvable icon. Keep the stage itself and all real drops in order.
+    regular, first = row
+    return ([iid for iid in regular or () if iid > 0],
+            [item for item in first or () if item[0] > 0])
+
+
 def _build_drop_plan(stage_id: int, first_clear: bool, catalog, *, main_story=False) -> list[dict]:
     """Use the verified display tables for first-clear quantities and repeat candidates."""
     rows = catalog.get("stage_drop_display", {})
     if stage_id not in rows:
         return []
-    display, first_display = rows[stage_id]
+    display, first_display = _display_items(rows[stage_id])
     plan = []
     seen = set()
     if first_clear and first_display:
@@ -154,9 +315,9 @@ def _build_drop_plan(stage_id: int, first_clear: bool, catalog, *, main_story=Fa
             })
             seen.add(iid)
     if main_story:
-        if first_clear:
-            return plan
-        return _draw_main_story_repeat(display)
+        if not first_clear:
+            plan = _draw_main_story_repeat(display)
+        return _training_drops(stage_id, display, plan, first_clear)
 
     # Other stage types retain their existing two-item plan.
     reg_added = 0
@@ -178,11 +339,8 @@ def _build_drop_plan(stage_id: int, first_clear: bool, catalog, *, main_story=Fa
 
 
 def _draw_main_story_repeat(display) -> list[dict]:
-    """Apply the B19 offline weighting to JP 2.9 display items.
-
-    StageData_Main contains drop-group IDs, while the group's ordinary weights
-    have not been recovered. One draw uses 49% materials/fragments, 1%
-    equipment and 50% empty. An unavailable category also yields no item.
+    """Offline repeat and expedition draw: 74% materials/shards, 1% gear,
+    25% empty. Missing categories stay empty. Never invent unlisted items.
     """
     candidates = {"material": [], "equipment": []}
     for item_id in dict.fromkeys(display):
@@ -192,7 +350,7 @@ def _draw_main_story_repeat(display) -> list[dict]:
         elif kind in ("weapon", "stigmata"):
             candidates["equipment"].append(item_id)
     roll = secrets.randbelow(100)
-    choices = candidates["material"] if roll < 49 else candidates["equipment"] if roll == 49 else ()
+    choices = candidates["material"] if roll < 74 else candidates["equipment"] if roll == 74 else ()
     if not choices:
         return []
     return [{"item_id": choices[secrets.randbelow(len(choices))], "level": 1,
@@ -241,7 +399,7 @@ def _drop_totals(drops) -> dict:
     return totals
 
 
-def _main_story_drop_settlement(active, reported, *, won) -> list[dict]:
+def _planned_drop_settlement(active, reported, *, won) -> list[dict]:
     planned = [{**item, "level": max(1, item["level"])} for item in active["drop_plan"]]
     planned_totals = _drop_totals(planned)
     picked_up = _drop_totals(reported)
@@ -259,8 +417,6 @@ def _main_story_drop_settlement(active, reported, *, won) -> list[dict]:
 
 def _credit_drops(state: dict, drops: list[dict], catalog, c, *, honor_level=False) -> None:
     """Keep the receipt consistent with the amounts actually delivered."""
-    from modules29 import missions_mail
-
     items = []
     for d in drops:
         iid = int(d.get("item_id", 0))
@@ -273,7 +429,8 @@ def _credit_drops(state: dict, drops: list[dict], catalog, c, *, honor_level=Fal
             item["level"] = d["level"]
         items.append(item)
     if items:
-        wire = missions_mail.grant_earned(state, {"items": items}, catalog, c)
+        from modules29.daily import apply_timed_reward
+        wire = apply_timed_reward(state, {"items": items}, catalog, c)
         actual = iter(c.decode(r) for r in c.decode(wire).get(7, ()))
         entry = next(actual, None)
         delivered = []
@@ -296,38 +453,87 @@ def _add_exp(target: dict, amount: int, table: list[dict], limit: int) -> None:
         target["exp"] = min(target["exp"], levels[limit]["exp"])
 
 
+# JP UnlockUIData references missions 11001 and 12001. The normal chapter
+# unlock for hard is mission 10041. Nightmare needs both hard branches.
+MODE_GATES = {2: (10205, 10206), 3: (20101, 20220)}
+
+
+def main_clear(saved, meta):
+    progress = saved.get("progress", 0)
+    return type(progress) is int and progress == meta["maxProgress"] and progress > 0
+
+
+class MainProgress:
+    """Resolve stage visibility, battle access and medal credit from the same save."""
+    def __init__(self, state):
+        self.level = state["main"]["level"]
+        self.cleared = set()
+        self.medals = {}
+        self.stars = {}
+        self.modes = {1}
+        stages = main_catalog()["stages"]
+        for saved in state.get("stages", ()):
+            sid = saved["id"]
+            row = stages.get(str(sid))
+            if row is None or not main_clear(saved, row):
+                continue
+            self.cleared.add(sid)
+            self.modes.add(row["difficulty"])
+            self.medals.setdefault(sid, set()).update(
+                i for i in saved.get("challenge_index_list", ())
+                if type(i) is int and 0 <= i < row["challengeCount"])
+        for sid, medals in self.medals.items():
+            row = stages[str(sid)]
+            key = (row["chapterId"], row["difficulty"])
+            self.stars[key] = self.stars.get(key, 0) + len(medals)
+
+        # UnlockUIData 3/4 require the opening mission in Doing or later.
+        # Hard also needs the normal 2-6 mission gate, beyond 20101's 2-5 edge.
+        claims = state.get("mission_claims", ())
+        for mode, prerequisites in MODE_GATES.items():
+            if all(sid in self.cleared for sid in prerequisites):
+                self.modes.add(mode)
+        if 10041 in claims or 11001 in claims:
+            self.modes.add(2)
+        if 12001 in claims:
+            self.modes.add(3)
+
+    def allows(self, row):
+        if self.level < row["unlockPlayerLevel"]:
+            return False
+        # Keep established legacy clears replayable without inventing earlier wins.
+        if row["levelId"] in self.cleared:
+            return True
+        key = (row["chapterId"], row["difficulty"])
+        return (row["difficulty"] in self.modes
+                and all(p in self.cleared for p in row["preLevelID"])
+                and self.stars.get(key, 0) >= row["unlockStarNum"])
+
+    def act_stars(self, act, difficulty):
+        stages = main_catalog()["stages"]
+        return sum(len(medals) for sid, medals in self.medals.items()
+                   if stages[str(sid)]["actId"] == act and stages[str(sid)]["difficulty"] == difficulty)
+
+
 def completed_chapters(state: dict) -> list[int]:
-    """Use ChapterData endpoints like the editor, excluding obsolete maps and side paths."""
+    """Only normal chapter endpoints count. Retain unrelated chapter markers."""
     cat = main_catalog()
-    by_id = {int(r["id"]): r for r in state.get("stages", ())}
-    done = set(int(ch) for ch in state.get("finished_chapter_list", ()))
-    for chapter in cat["chapters"]:
-        sid = chapter["chapterMaxLevelID"]
-        meta = cat["stages"][str(sid)]
-        if by_id.get(sid, {}).get("progress", 0) == meta["maxProgress"]:
-            done.add(chapter["chapterId"])
+    endpoints = {r["chapterMaxLevelID"]: r["chapterId"] for r in cat["chapters"]}
+    done = set(state.get("finished_chapter_list", ())).difference(endpoints.values())
+    for saved in state.get("stages", ()):
+        sid = saved["id"]
+        if sid in endpoints and main_clear(saved, cat["stages"][str(sid)]):
+            done.add(endpoints[sid])
     return sorted(done)
 
 
-def project_main_stages(state: dict) -> list[dict]:
-    """Return unlocked Main Story stages not yet present in state['stages']."""
-    cat = main_catalog()
-    existing = {int(r["id"]): r for r in state.get("stages", ())}
-    player_lv = int(state.get("main", {}).get("level", 1))
-    projected = []
-    for s in cat["stages"].values():
-        sid = s["levelId"]
-        if sid in existing:
-            continue
-        if player_lv < s["unlockPlayerLevel"]:
-            continue
-        prereqs = s.get("preLevelID") or ()
-        if all(
-            (p in existing and int(existing[p].get("progress", 0)) >= int(cat["stages"].get(str(p), {}).get("maxProgress", 1)))
-            for p in prereqs
-        ):
-            projected.append({"id": sid, "progress": 0})
-    return projected
+def project_main_stages(state: dict, progress=None) -> list[dict]:
+    """Project only new rows. Existing rows are filtered by the same access rules."""
+    progress = progress or MainProgress(state)
+    existing = {r["id"] for r in state.get("stages", ())}
+    return [{"id": row["levelId"], "progress": 0}
+            for row in main_catalog()["stages"].values()
+            if row["levelId"] not in existing and progress.allows(row)]
 
 
 def drop_display(save, body, c, catalog):
@@ -344,7 +550,7 @@ def drop_display(save, body, c, catalog):
         if stage_id == lab_id and stage_id not in rows:
             result.extend(c.field(2, c.field(1, stage_id)))
             continue
-        display, first_display = rows[stage_id]
+        display, first_display = _display_items(rows[stage_id])
         nested = c.field(1, stage_id)
         nested += b"".join(c.field(2, item_id) for item_id in display)
         nested += b"".join(c.field(3, item_id) for item_id, _, _ in first_display)
@@ -355,26 +561,62 @@ def drop_display(save, body, c, catalog):
     return 61, bytes(result), 0
 
 
+# AvatarTrialData.ID -> avatarID for the 32 presets referenced by the
+# 2.9 main story. The original Supplements contain LevelTrialData IDs only.
+STORY_TRIAL_AVATARS = {
+    1160: 101, 1161: 103, 1162: 402, 1163: 602, 1201: 402, 1202: 602,
+    1203: 201, 1205: 501, 1273: 101, 1278: 101, 1281: 501, 1315: 412,
+    1316: 501, 1318: 201, 1319: 302, 1320: 113, 1321: 703, 1322: 402,
+    1323: 602, 1333: 602, 1334: 502, 1335: 402, 1336: 411, 1358: 702,
+    1359: 501, 1360: 203, 1361: 311, 1362: 502, 1363: 302, 1398: 501,
+    1399: 203, 1400: 301,
+}
+
+
+def _story_roster(row, ids, trial_ids):
+    """The JP 190 client sends preset avatar IDs in the regular three slots."""
+    trial = row.get("trial")
+    if not isinstance(trial, dict):
+        return ids, trial_ids
+    # Resolve only this stage's presets, even when the player also owns
+    # that suit. Only the remaining personal slots earn avatar experience.
+    required = set(trial["avatarList"])
+    preset = {trial_suit(i): i for i in required}
+    personal = [i for i in ids if i not in preset]
+    samples = [preset[i] for i in ids if i in preset] + trial_ids
+    extra_slots = len(personal) + len(samples) - len(required)
+    if not required.issubset(samples) or extra_slots > trial["allowedPlayerAvatar"]:
+        return None
+    if row.get("lineId"):
+        # Fixed Chronicle lineups can mix field 2 and field 5 on retry.
+        samples = list(trial["avatarList"])
+    return personal, samples
+
+
 def begin(save, body, c, catalog):
     """43 StageBeginReq -> 44 StageBeginRsp for all 628 Main Story stages (+ battle_lab29)."""
-    from modules29 import dispatch_jobs
     from modules29 import battle_lab29, friends, extra_story
 
     req = c.decode(body)
     slots = c.numeric_list(req, 2)
     ids = [i for i in slots if i]
     trial_ids = [i for i in c.numeric_list(req, 5) if i]
-    stage_id = req.get(1, [0])[0]
+    if len(req.get(1, ())) != 1 or type(req[1][0]) is not int:
+        return 44, c.field(1, 2), 2
+    stage_id = req[1][0]
     assistant_uid = req.get(3, [0])[0]
 
     if stage_id == battle_lab29.stage_id(catalog):
         return battle_lab29.begin(save, body, c, catalog)
 
     row = stage_config(stage_id, catalog)
+    if row is not None:
+        roster = _story_roster(row, ids, trial_ids)
+        if roster is None:
+            return 44, c.field(1, 5), 5
+        ids, trial_ids = roster
     with save.lock:
         state = save.reload()
-        if limited_story(stage_id) and rollover_attempts(state):
-            save.commit()
         if row is None:
             rc = 2
         elif req.get(4, [0])[0]:
@@ -383,20 +625,36 @@ def begin(save, body, c, catalog):
             rc = 5
         elif len(ids) + len(trial_ids) == 0 or len(ids) + len(trial_ids) > 3:
             rc = 5
-        elif dispatch_jobs.unavailable(state, ids) or len(ids) != len(set(ids)) or any(i not in {a["id"] for a in state["avatars"]} for i in ids):
+        elif not set(ids).issubset(a["id"] for a in state["avatars"] if a.get("star")):
             rc = 5
-        elif trial_ids and not _valid_trials(state, row, trial_ids):
+        elif not _valid_roster(state, row, ids, trial_ids):
             rc = 5
         elif state["main"]["level"] < row["unlockPlayerLevel"]:
             rc = 3
+        elif str(stage_id) in main_catalog()["stages"] and not MainProgress(state).allows(row):
+            rc = 2
         elif extra_story.extra_stage_config(stage_id) and stage_id not in extra_story.eligible_stage_ids(state):
             rc = 2
+        elif row.get("isChallenge") and not extra_story.fits_area(state, row, ids):
+            rc = 5
         else:
+            if _daily_limit(row) and rollover_attempts(state):
+                save.commit()
             runtime = state.setdefault("stage_runtime", {})
             active = runtime.get("active")
             fingerprint = hashlib.sha256(body).hexdigest()
-            if active and active.get("fingerprint") == fingerprint:
+            # Reconnects may omit the original assistant and empty slots, or
+            # send a preset via its sample ID. Keep the original drops and fee.
+            same_team = (active and active.get("stage_id") == stage_id
+                         and active.get("avatar_ids") == ids and active.get("trial_ids") == trial_ids
+                         and (3 not in req or active.get("assistant_uid", 0) == assistant_uid)
+                         and not set(req) - {1, 2, 3, 4, 5})
+            if active and (active.get("fingerprint") == fingerprint or same_team):
+                save.interrupted_stage = None
                 return 44, bytes.fromhex(active["begin_response"]), 0
+            if active and (active.get("kind") == "battle_lab29" or not save.interrupted_stage
+                           or active.get("begin_response") != save.interrupted_stage):
+                return 44, c.field(1, 1), 1
             stage_row = next((x for x in state["stages"] if x["id"] == stage_id), None)
             enter_times = int(stage_row.get("enter_times", 0)) if stage_row else 0
             max_enter = int(row.get("enterTimes", 99))
@@ -408,7 +666,7 @@ def begin(save, body, c, catalog):
                 rc = wd_rc
             elif state["main"]["stamina"] < row["staminaCost"]:
                 rc = 4
-            elif not row.get("isWeekday") and max_enter > 0 and enter_times >= max_enter:
+            elif max_enter > 0 and enter_times >= max_enter:
                 rc = 7
             else:
                 progress = int(stage_row.get("progress", 0)) if stage_row else 0
@@ -438,9 +696,25 @@ def begin(save, body, c, catalog):
                     "assistant_uid": assistant_uid,
                     "first_clear": first_clear,
                 }
+                if row.get("isChallenge"):
+                    runtime["active"]["challenge_equipment"] = extra_story.challenge_equipment(state, ids)
                 save.commit()
+                save.interrupted_stage = None
                 return 44, reply, 0
     return 44, c.field(1, rc), rc
+
+
+def _weekend_score_reward(row, amount):
+    """Accept only reachable New Weekday06 scores above the legacy pickup cap."""
+    rank = row["levelId"] - 101600
+    if row.get("activityId") != 1301 or not 1 <= rank <= 4 or row.get("scoinReward"):
+        return False
+    # hardLevel = 15 * rank. The client reports the final amount, not the
+    # score or bonus flag. 40 small, 8 medium and 2 large pickups give
+    # 6, 36 and 120 points each, or 1.5x all three for a lucky avatar level.
+    score, remainder = divmod(amount - 13500 * rank, 45)
+    return remainder == 0 and (0 <= score <= 768 and score % 6 == 0
+                               or 0 <= score <= 1152 and score % 9 == 0)
 
 
 def end(save, body, c, catalog):
@@ -481,15 +755,22 @@ def end(save, body, c, catalog):
         row = stage_config(active["stage_id"], catalog)
         if row is None:
             return 46, c.field(1, 2), 2
-        if values.get(1) != [active["stage_id"]] or values.get(2, [0])[0] not in (1, 2, 3, 4):
+        if (values.get(1) != [active["stage_id"]] or len(values.get(2, ())) != 1
+                or values[2][0] not in (1, 2, 3, 4)):
             return 46, c.field(1, 2), 2
+        for tag in (4, 5):
+            if tag in values and (len(values[tag]) != 1 or type(values[tag][0]) is not int
+                                  or not 0 <= values[tag][0] <= 0xffffffff):
+                return 46, c.field(1, 3), 3
         max_avatar_exp = int(row.get("maxAvatarExpReward", 0))
-        # 1-6 lists a fixed 46 EXP reward above its raw cap of 26.
-        if active["stage_id"] == 10106 and values.get(4) == [row["avatarExpReward"]]:
-            max_avatar_exp = row["avatarExpReward"]
+        # 1-6 (46/26) and twelve Chronicles challenges (75/50) have a
+        # fixed reward above the raw cap. Only that exact value is extra.
+        if (active["stage_id"] == 10106 or row.get("isChallenge")) and values.get(4) == [row["avatarExpReward"]]:
+            max_avatar_exp = max(max_avatar_exp, row["avatarExpReward"])
         max_scoin = int(row.get("maxScoinReward", 0))
+        reported_scoin = values.get(5, [0])[0]
         if (max_avatar_exp > 0 and values.get(4, [0])[0] > max_avatar_exp) or (
-            max_scoin > 0 and values.get(5, [0])[0] > max_scoin
+            max_scoin > 0 and reported_scoin > max_scoin and not _weekend_score_reward(row, reported_scoin)
         ):
             return 46, c.field(1, 3), 3
 
@@ -501,16 +782,41 @@ def end(save, body, c, catalog):
         stamina_cost = int(row.get("staminaCost", 0))
         status = values[2][0]
         main_story = str(active["stage_id"]) in main_catalog()["stages"]
-        if main_story:
+        planned_drops = main_story or bool(row.get("lineId")) or bool(row.get("isWeekday"))
+        first_story_win = False
+        stamina_refund = 0
+        if main_story and status == 1:
+            progress = MainProgress(state)
+            if not progress.allows(row):
+                return 46, c.field(1, 2), 2
+            first_story_win = row["levelId"] not in progress.cleared
+            if first_story_win != active.get("first_clear", first_story_win):
+                return 46, c.field(1, 2), 2
+        if planned_drops:
             try:
                 reported_drops = _reported_drops(values, c, strict=True)
-                credited_drops = _main_story_drop_settlement(active, reported_drops, won=status == 1)
+                credited_drops = _planned_drop_settlement(active, reported_drops, won=status == 1)
             except ValueError:
                 return 46, c.field(1, 2), 2
         if status == 1:
             if state["main"]["stamina"] < stamina_cost:
                 return 46, c.field(1, 2), 2
+            if row.get("lineId"):
+                from modules29 import extra_story
+                if not extra_story.can_settle(state, row, active):
+                    return 46, c.field(1, 2), 2
+            limit = _daily_limit(row)
+            if limit:
+                rollover_attempts(state, entering=True)
+                if any(s["id"] == active["stage_id"] and s.get("enter_times", 0) >= limit
+                       for s in state["stages"]):
+                    return 46, c.field(1, 2), 2
+            # Charge the full entry price for daily objectives. The one-time
+            # rebate is a separate reward, never available to repeats or sweeps.
             state["main"]["stamina"] -= stamina_cost
+            if first_story_win and row["difficulty"] in (2, 3):
+                stamina_refund = stamina_cost // 2
+                state["main"]["stamina"] += stamina_refund
 
         player_exp = avatar_exp = scoin = 0
         stage = next((x for x in state["stages"] if x["id"] == active["stage_id"]), None)
@@ -543,12 +849,21 @@ def end(save, body, c, catalog):
             player_exp = int(row.get("playerExpReward", 0))
             avatar_exp = int(row.get("avatarExpReward", 0))
             scoin = int(row.get("scoinReward", 0))
+            if row.get("activityId") == 1301 and not scoin and max_scoin > 0:
+                # Weekend treasure has a pickup cap but no fixed clear award.
+                scoin = reported_scoin
+            if first_story_win:
+                training_rate, coin_rate = _first_clear_rates(row)
+                avatar_exp *= training_rate
+                scoin *= coin_rate
             player_rows = catalog["records"]["PlayerLevelData"]
             from modules29.resource_recovery import grant_captain_exp
             try:
                 player_exp = grant_captain_exp(state["main"], player_exp, earned=True)
                 if 10104 <= active["stage_id"] <= 10115 and not stage.get("progress"):
                     player_exp += chapter_one_floor(state, active["stage_id"])
+                if first_story_win:
+                    player_exp += story_exp_floor(state, active["stage_id"])
             except ValueError:
                 save.reload()
                 return 46, c.field(1, 2), 2
@@ -559,28 +874,27 @@ def end(save, body, c, catalog):
                 r["avatarLevelLimit"] for r in player_rows if r["level"] == state["main"]["level"]
             )
             for avatar in state["avatars"]:
-                if avatar["id"] in active.get("avatar_ids", ()):
+                if avatar.get("star") and avatar["id"] in active.get("avatar_ids", ()):
                     _add_exp(avatar, avatar_exp, catalog["records"]["AvatarLevelData"], avatar_limit)
 
-            if not main_story:
+            if not planned_drops:
                 credited_drops = _reported_drops(values, c)
             try:
-                _credit_drops(state, credited_drops, catalog, c, honor_level=main_story)
+                _credit_drops(state, credited_drops, catalog, c, honor_level=planned_drops)
             except ValueError:
                 save.reload()
                 return 46, c.field(1, 2), 2
 
             stage["progress"] = int(row.get("maxProgress", 1))
-            if main_story:
+            if main_story or row.get("lineId"):
                 stage["is_done"] = True
-            if int(row.get("enterTimes", 99)) < 99:
-                if limited_story(active["stage_id"]):
-                    rollover_attempts(state, entering=True)
+            if limit:
                 stage["enter_times"] = int(stage.get("enter_times", 0)) + 1
 
             if row.get("isChallenge"):
                 from modules29 import extra_story
-                extra_story.record_challenge_clear(state, row, list(active.get("avatar_ids", ())))
+                extra_story.record_challenge_clear(state, row, active["avatar_ids"],
+                                                   active.get("challenge_equipment"))
                 from modules29 import chronicle_missions
                 chronicle_missions.record_win(state, active["stage_id"], active.get("avatar_ids", ()), values)
 
@@ -590,9 +904,10 @@ def end(save, body, c, catalog):
 
             from modules29 import daily
             daily.record_victory(state, active, row, stamina_cost, main_story)
-            finished = completed_chapters(state)
-            if finished:
-                state["finished_chapter_list"] = finished
+            if main_story:
+                from modules29.onboarding import reconcile
+                normalize_main_completion(state)
+                reconcile(state)
 
         reply = (
             c.field(1, 0)
@@ -607,15 +922,17 @@ def end(save, body, c, catalog):
         )
         settlements = runtime.setdefault("settlements", [])
         receipt = {"digest": digest, "response": reply.hex()}
-        if main_story:
+        if planned_drops:
             receipt.update(stage_id=active["stage_id"], end_status=status,
                            first_clear=active.get("first_clear", False), drop_plan=active["drop_plan"],
+                           stamina_spent=stamina_cost if status == 1 else 0, stamina_refund=stamina_refund,
                            reported_drops=reported_drops, credited_drops=credited_drops)
         settlements.append(receipt)
         if len(settlements) > 64:
             del settlements[:-64]
         runtime["active"] = None
         save.commit()
+        save.interrupted_stage = None
         return 46, reply, 0
 
 
@@ -645,12 +962,15 @@ def revive(save, body, c, catalog):
     with save.lock:
         state = save.reload()
         active = state.get('stage_runtime', {}).get('active')
-        if not active or str(active['stage_id']) not in main_catalog()['stages']:
+        meta = main_catalog()['stages'].get(str(active['stage_id'])) if active else None
+        if not meta or not MainProgress(state).allows(meta):
             return reply(4)
         count = active.get('revive_times', 0)
         if type(count) is not int or count < 0:
             return reply(1)
         if body == c.field(1, 1):
+            if count:
+                save.interrupted_stage = None
             return reply(0 if count else 1, count)
         kind, limit = revive_rule(active['stage_id'])
         costs = _REVIVE_COST[kind]
@@ -663,13 +983,16 @@ def revive(save, body, c, catalog):
         state['main']['hcoin'] = state['main'].get('hcoin', 0) - cost
         active['revive_times'] = count + 1
         save.commit()
+        save.interrupted_stage = None
         return reply(0, count + 1)
 
 
 def reset_enter_times(save, body, c, catalog):
     """108 ResetStageEnterTimesReq -> 109 ResetStageEnterTimesRsp."""
     req = c.decode(body)
-    stage_id = req.get(1, [0])[0]
+    if len(req.get(1, ())) != 1 or type(req[1][0]) is not int:
+        return 109, c.field(1, 2), 2
+    stage_id = req[1][0]
     row = stage_config(stage_id, catalog)
     if row is None:
         return 109, c.field(1, 2), 2
@@ -678,16 +1001,17 @@ def reset_enter_times(save, body, c, catalog):
         stage = next((x for x in state["stages"] if x["id"] == stage_id), None)
         if stage is None:
             return 109, c.field(1, 2), 2
-        if str(stage_id) in main_catalog()["stages"]:
-            if not limited_story(stage_id):
-                return 109, c.field(1, 4), 4
-            if rollover_attempts(state):
-                save.commit()
-            if not stage.get("enter_times"):
-                return 109, c.field(1, 4), 4
+        if not limited_story(stage_id):
+            return 109, c.field(1, 4), 4
+        if not MainProgress(state).allows(row):
+            return 109, c.field(1, 2), 2
+        if rollover_attempts(state):
+            save.commit()
+        if not stage.get("enter_times"):
+            return 109, c.field(1, 4), 4
         resets = int(stage.get("reset_times", 0)) + 1
         max_resets = int(row.get("resetTimes", 0))
-        if max_resets > 0 and resets > max_resets:
+        if resets > max_resets:
             return 109, c.field(1, 4), 4
         cost = int(main_catalog().get("reset_costs", {}).get(str(resets), 50))
         if state["main"]["hcoin"] < cost:
@@ -734,9 +1058,9 @@ def take_act_challenge_reward(save, body, c, catalog):
     from modules29 import missions_mail, presets_gm
 
     req = c.decode(body)
-    act_id = req.get(1, [0])[0]
-    diff = req.get(2, [0])[0]
-    idx = req.get(3, [0])[0]
+    if any(len(req.get(i, ())) != 1 or type(req[i][0]) is not int for i in (1, 2, 3)):
+        return 559, c.field(1, 1), 1
+    act_id, diff, idx = (req[i][0] for i in (1, 2, 3))
     cat = main_catalog()
     act_entry = cat["act_challenges"].get(f"{act_id}:{diff}")
     if act_entry is None:
@@ -750,17 +1074,7 @@ def take_act_challenge_reward(save, body, c, catalog):
 
     with save.lock:
         state = deepcopy(save.reload())
-        # Count stars earned across stages in (act_id, diff)
-        stage_ids = {
-            s["levelId"]
-            for s in cat["stages"].values()
-            if s["actId"] == act_id and s["difficulty"] == diff
-        }
-        earned_stars = sum(
-            len(r.get("challenge_index_list", ()))
-            for r in state.get("stages", ())
-            if r["id"] in stage_ids
-        )
+        earned_stars = MainProgress(state).act_stars(act_id, diff)
         if earned_stars < int(tier["num"]):
             return 559, c.field(1, 3), 3
         act_list = state.setdefault("stage_act_difficulty_list", [])
@@ -785,10 +1099,17 @@ def take_act_challenge_reward(save, body, c, catalog):
             if kind is None:
                 return 559, c.field(1, 1), 1
             items.append({"kind": kind, "id": int(it["id"]), "count": int(it["num"])})
+        # One training supply per chapter/difficulty, tied to the original
+        # top-tier receipt so replaying or reloading cannot grant it twice.
+        if diff in (2, 3) and act_id % 100 == 1 and idx == 3:
+            spec["skill_point"] = diff
+            items.append(dict(kind="material", id=2005 if diff == 2 else 2008, count=5))
+            if diff == 3 and act_id >= 301:
+                items.append(dict(kind="material", id=6001, count=1))
         if items:
             spec["items"] = items
         try:
-            reward_wire = missions_mail.grant_earned(state, spec, catalog, c)
+            reward_wire = missions_mail.grant_reward(state, spec, catalog, c)
         except ValueError:
             return 559, c.field(1, 1), 1
 
@@ -807,50 +1128,80 @@ def _active_trials(state, now):
             if r.get("end_time", 0) > now]
 
 
-def _valid_trials(state, row, trial_ids):
-    allowed = set(row.get("trial", {}).get("avatarList", ()))
-    if row.get("isWeekday") or str(row["levelId"]) in main_catalog()["stages"]:
-        allowed.update(r["sample_id"] for r in _active_trials(state, int(time.time())))
-    return len(set(trial_ids)) == len(trial_ids) and set(trial_ids) <= allowed
+def trial_suit(sample):
+    from modules29 import extra_story
+    if sample in STORY_TRIAL_AVATARS:
+        return STORY_TRIAL_AVATARS[sample]
+    if sample in extra_story.TRIAL_AVATARS:
+        return extra_story.TRIAL_AVATARS[sample]
+    return TRIAL_CARDS.get(sample, {}).get("avatar")
 
 
-def _trial_wire(row, c):
-    return (c.field(1, row["sample_id"]) + c.field(2, row["end_time"])
-            + c.field(3, int(row.get("is_first_show", False))))
+def _valid_roster(state, row, ids, trial_ids):
+    from modules29 import dispatch_jobs
+    # Main story and Chronicles have preset descriptors. The weekday flag is a boolean.
+    trial = row.get("trial")
+    presets = trial["avatarList"] if isinstance(trial, dict) else ()
+    suits = list(ids)
+    if trial_ids:
+        cards = set()
+        if row.get("isWeekday") or str(row["levelId"]) in main_catalog()["stages"]:
+            cards = {r["sample_id"] for r in _active_trials(state, int(time.time()))}
+        for sample in trial_ids:
+            if sample not in presets and (sample not in cards or sample not in TRIAL_CARDS):
+                return False
+            suits.append(trial_suit(sample))
+    return len(suits) == len(set(suits)) and not dispatch_jobs.unavailable(state, suits)
+
+
+def _trial_wire(row, c, first=False):
+    # The first-show bit belongs to a single activation response, not the save.
+    # Ignore true bits left in older saves on subsequent reads and reconnects.
+    return c.field(1, row["sample_id"]) + c.field(2, row["end_time"]) + c.field(3, int(first))
+
+
+def activate_trial(save, sample):
+    """Single transaction shared by the avatar page (683) and the bag (251)."""
+    from modules29 import presets_gm
+    card = TRIAL_CARDS.get(sample)
+    if not card:
+        return 4, None
+    with save.lock:
+        state = deepcopy(save.reload())
+        if not card["minimum"] <= state["main"]["level"] <= card["maximum"]:
+            return 5, None
+        now = int(time.time())
+        active = _active_trials(state, now)
+        if any(r["sample_id"] == sample for r in active):
+            return 2, None
+        stack = [m for m in state["materials"] if m["id"] == card["material"]]
+        if len(stack) != 1 or stack[0]["num"] < 1:
+            return 3, None
+        # Equipment snapshots merge material rows, including an explicit zero.
+        stack[0]["num"] -= 1
+        trial = dict(sample_id=sample, end_time=now + card["days"] * 86400, is_first_show=False)
+        state.setdefault("local_snapshots", {})["trial_avatars"] = active + [trial]
+        presets_gm.replace_state(save, state)
+        return 0, trial
 
 
 def activate_trial_avatar(save, body, c, catalog):
     """683 ActivateTrialAvatarReq -> 684 ActivateTrialAvatarRsp."""
-    from modules29 import presets_gm
-    ids = c.decode(body).get(1, [])
-    card = R30_RULES["cards"].get(str(ids[0])) if len(ids) == 1 else None
-    if not card:
+    req = c.decode(body)
+    if set(req) != {1} or len(req[1]) != 1 or type(req[1][0]) is not int:
         return 684, c.field(1, 4), 4
-    with save.lock:
-        state = deepcopy(save.reload())
-        if not card["minimum"] <= state["main"]["level"] <= card["maximum"]:
-            return 684, c.field(1, 5), 5
-        now = int(time.time())
-        active = _active_trials(state, now)
-        if any(r["sample_id"] == ids[0] for r in active):
-            return 684, c.field(1, 2), 2
-        mat = next((m for m in state["materials"] if m["id"] == card["material"]), None)
-        if not mat or mat["num"] < 1:
-            return 684, c.field(1, 3), 3
-        mat["num"] -= 1
-        if not mat["num"]:
-            state["materials"].remove(mat)
-        trial = dict(sample_id=ids[0], end_time=now + card["days"] * 86400, is_first_show=True)
-        state.setdefault("local_snapshots", {})["trial_avatars"] = active + [trial]
-        presets_gm.replace_state(save, state)
-    return 684, c.field(1, 0) + c.field(2, _trial_wire(trial, c)), 0
+    rc, trial = activate_trial(save, req[1][0])
+    if rc:
+        return 684, c.field(1, rc), rc
+    return 684, c.field(1, 0) + c.field(2, _trial_wire(trial, c, first=True)), 0
 
 
-def trial_avatar_list(save, body, c, catalog):
-    """685 GetTrialAvatarReq -> 686 GetTrialAvatarRsp."""
+def trial_avatar_list(save, body, c, catalog, *, activated=None):
+    """685 GetTrialAvatarReq -> 686 GetTrialAvatarRsp, or bag activation update."""
     c.decode(body)
     rows = _active_trials(save.reload(), int(time.time()))
-    return 686, c.field(1, 0) + b"".join(c.field(2, _trial_wire(r, c)) for r in rows) + c.field(3, 1), 0
+    entries = (c.field(2, _trial_wire(r, c, r["sample_id"] == activated)) for r in rows)
+    return 686, c.field(1, 0) + b"".join(entries) + c.field(3, 1), 0
 
 
 def save_client_data(save, body, c, catalog):

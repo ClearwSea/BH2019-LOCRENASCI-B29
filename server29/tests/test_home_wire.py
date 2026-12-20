@@ -64,7 +64,7 @@ class HomeWire(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), before)
             with live_client(root, path) as client:
                 client.sendall(frame29.pack(127, b''))
-                self.assertEqual(self.receive(client, 128)[2], [9083, 10010, 41001])
+                self.assertEqual(self.receive(client, 128)[2], [9083, 10010, 41001, 5002])
             self.assertEqual(json.loads(path.read_text(encoding='utf8'))['finished_guides'], [9083, 10010, 41001])
 
     def test_occupancy_updates_before_response(self):

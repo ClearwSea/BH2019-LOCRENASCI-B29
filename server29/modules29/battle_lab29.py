@@ -270,6 +270,7 @@ def begin(save, body: bytes, c, catalog):
         runtime['active'] = {
             'kind': 'battle_lab29',
             'stage_id': STAGE_ID,
+            'avatar_ids': occupied,
             'token': secrets.token_hex(16),
             'revision': 1,
             'fingerprint': fingerprint,
@@ -277,9 +278,21 @@ def begin(save, body: bytes, c, catalog):
             'begin_response': reply.hex(),
         }
         runtime.pop('lab_pending', None)
-        save.commit()
-        _clear(catalog, ('battle-open',))
-        publish_settings(state, catalog)
+        try:
+            save.commit()
+        except Exception:
+            save.reload()
+            raise
+        try:
+            publish_settings(state, catalog)
+            _clear(catalog, ('battle-open',))
+        except OSError:
+            # No successful begin was sent. Leave the invitation available
+            # for a retry and do not strand the save in a phantom battle.
+            runtime['active'] = None
+            runtime['lab_pending'] = pending
+            save.commit()
+            return 44, c.field(1, 1), 1
         return 44, reply, 0
 
 
@@ -302,7 +315,8 @@ def end(save, body: bytes, c, catalog):
         if not hmac.compare_digest(sign, expected):
             return 46, c.field(1, 2), 2
         values = c.decode(payload)
-        if values.get(1) != [active['stage_id']] or values.get(2, [0])[0] not in (1, 2, 3, 4):
+        if (values.get(1) != [active['stage_id']] or len(values.get(2, ())) != 1
+                or values[2][0] not in (1, 2, 3, 4)):
             return 46, c.field(1, 2), 2
         if values.get(4, [0])[0] or values.get(5, [0])[0] or c.numeric_list(values, 6) or values.get(7):
             return 46, c.field(1, 3), 3

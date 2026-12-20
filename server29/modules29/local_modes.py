@@ -116,18 +116,34 @@ def story_stage_projection(state):
             if not extra_story.extra_stage_config(row['id'])['isChallenge']]
 
 
-def challenge_initial(state, chapter_id):
-    """Initial unselected state for a chapter present in the projected story."""
+def story_areas(state):
+    return {r['chapter_id']: {a['area_id'] for a in r['area_list']} for r in story(state)}
+
+
+def unbound_challenge(state, chapter_id):
+    """JP can present the sole difficulty for both new and released lineups."""
     runtime = state.get('extra_story_challenge_runtime', {})
-    if not isinstance(runtime, dict) or str(chapter_id) in runtime:
+    key = str(chapter_id)
+    if not isinstance(runtime, dict):
+        return False
+    if key not in runtime:
+        return True
+    rec = runtime[key]
+    return (isinstance(rec, dict) and type(rec.get('choose_difficulty')) is int
+            and rec['choose_difficulty'] == 0 and not rec.get('is_can_reset')
+            and not rec.get('areas'))
+
+
+def challenge_initial(state, chapter_id, *, visible=None):
+    """Initial unselected state for a chapter present in the projected story."""
+    if not unbound_challenge(state, chapter_id):
         return None
     rows = [r for r in DATA['challenge_modes'] if r['chapterId'] == chapter_id]
     if not rows or state['main']['level'] < min(r['unlockTeamLv'] for r in rows):
         return None
-    chapter = next((r for r in story(state) if r['chapter_id'] == chapter_id), None)
-    if chapter is None:
-        return None
-    areas = {r['area_id'] for r in chapter['area_list']}
+    if visible is None:
+        visible = story_areas(state)
+    areas = visible.get(chapter_id, set())
     if any(r['firstAreaID'] not in areas or not set(r['areaList']) <= areas for r in rows):
         return None
     themes = [r for r in DATA['theme_schedules'] if chapter_id in r['chapterList']]

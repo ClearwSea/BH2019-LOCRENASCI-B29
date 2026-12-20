@@ -25,7 +25,9 @@ class DutyJourney(unittest.TestCase):
         for i in range(21):
             state['weapons'].append(dict(id=20001,unique_id=100+2*i,level=1,exp=0))
             state['stigmata'].append(dict(id=30001,unique_id=101+2*i,level=1,exp=0))
-        state['stages'] = []
+        # Prerequisites for the daily replay circuit, no attempts spent today.
+        state['stages'] = [dict(id=i, progress=1) for i in
+                           (10205, 10206, 20102, 20103, 20104, 20220, 30104)]
         self.ctx.save.commit()
         self.day = self.enterContext(patch.object(daily,'business_date',return_value=date(2026,12,14)))
 

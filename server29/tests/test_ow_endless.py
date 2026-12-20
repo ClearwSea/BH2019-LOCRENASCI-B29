@@ -175,6 +175,10 @@ class TestDiracSea(unittest.TestCase):
             save, game29.field(1, first_normal) + game29.field(2, 60), game29, None
         )
         self.assertEqual(rc_fin, 4)
+        self.assertEqual(router.COMMANDS[1272](
+            save, game29.field(1, 1) + game29.field(6, 1) + game29.field(11, 'tx1'), game29, None)[2], 0)
+        self.assertEqual(router.COMMANDS[1270](
+            save, game29.field(1, 17) + game29.field(3, first_boss), game29, None)[2], 0)
 
         # Finish boss with extra_score > cap (should cap at 1000)
         cmd, bpay, rc = router.COMMANDS[1256](
@@ -206,6 +210,7 @@ class TestDiracSea(unittest.TestCase):
         ow_endless.data(save, b'', game29, None)
 
         # Report scene gear & verify in stage_inner_data
+        self.assertEqual(router.COMMANDS[1254](save, game29.field(1, 150020), game29, None)[2], 0)
         gear_msg = game29.field(1, 1) + game29.field(2, 7)
         cmd, _, rc = router.COMMANDS[1266](
             save, game29.field(1, 2) + game29.field(3, gear_msg), game29, None
@@ -216,7 +221,7 @@ class TestDiracSea(unittest.TestCase):
         self.assertEqual(b0[3][0], 7)
 
         # Trigger trap, finish invasion, player war info, top group
-        self.assertEqual(router.COMMANDS[1260](save, game29.field(1, 1) + game29.field(2, 150021), game29, None)[2], 0)
+        self.assertEqual(router.COMMANDS[1260](save, game29.field(1, 1) + game29.field(2, 150021), game29, None)[2], 1)
         self.assertEqual(router.COMMANDS[1262](save, game29.field(1, 1) + game29.field(2, 1), game29, None)[2], 4)
         self.assertEqual(router.COMMANDS[1275](save, game29.field(1, 10001), game29, None)[2], 0)
         cmd, tpay, rc = router.COMMANDS[1278](save, b'', game29, None)

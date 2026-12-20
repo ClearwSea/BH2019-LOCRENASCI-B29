@@ -12,8 +12,10 @@ class Capacity54(unittest.TestCase):
 
     def test_full_victory_receipt_and_restart(self):
         sv = self.ctx.save
+        unlocked = sv.reload()['stages']
         presets_gm.apply_full_preset(sv)
         st = sv.reload()
+        st['stages'] = unlocked
         st['main'].update(scoin=99999999, exp=1000)
         next(x for x in st['materials'] if x['id']==3000)['num']=99998
         sv.commit()

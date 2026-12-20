@@ -2,10 +2,11 @@
 import hashlib, json, os, sys
 import dev_paths29
 from pathlib import Path
-root = dev_paths29.LEGACY / '1-bh2018'
-base = root.parent / 'stigmata-fix-20261107'
-sys.path[:0] = [str(root / 'tools'), str(root.parent / 'release-v0.2.1/source/src'),
-                str(base / 'deps'), str(root.parent / 'release-v0.1.2/staging/BH2017-LOCRENASCI-Builder/tools/python/Lib/site-packages')]
+root = Path(os.environ.get('BH3_B29_B24_ROOT') or
+            dev_paths29.LEGACY.parent / 'bh3-2018/legacy/2018-before-split/original')
+base = dev_paths29.LEGACY / 'stigmata-fix-20261107'
+sys.path[:0] = [str(root / 'tools'), str(dev_paths29.LEGACY / 'release-v0.2.1/source/src'),
+                str(base / 'deps'), str(dev_paths29.LEGACY / 'release-v0.1.2/staging/BH2017-LOCRENASCI-Builder/tools/python/Lib/site-packages')]
 os.environ['BH3_CLIENT19_ANALYSIS_DIR'] = str(base / 'work/generated-data/extracted/client19')
 from modules24.presets_gm import read_native_catalog, _available
 from modules24.weekday_training import ACTIVITY_IDS

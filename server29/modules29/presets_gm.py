@@ -78,18 +78,11 @@ DEFAULT_SELF_DESC = '开源免费版本，仅供学习与技术交流，禁止�
 
 
 def reset_account(save):
+    from save29 import fresh_account
     with save.lock:
         old = save.reload()
-        state = json.loads((BASE / 'fixtures/save_v29.json').read_text(encoding='utf8'))
+        state = fresh_account()
         state['uid'], state['token'] = old['uid'], old['token']
-        state['main'].update(
-            auto_equipment_limit=state['main']['equipment_size_limit'],
-            nickname=DEFAULT_NICKNAME,
-            self_desc=DEFAULT_SELF_DESC,
-            stamina_recover_config_time=360,
-            skill_point_recover_config_time=360,
-        )
-        sync_capacity(state)
         return replace_state(save, state)
 
 
@@ -99,6 +92,7 @@ def apply_full_preset(save):
         state = json.loads((BASE / 'fixtures/save_v29_lv80.json').read_text(encoding='utf8'))
         from save29 import GUIDE_IDS
         state['finished_guides'] = sorted(GUIDE_IDS)
+        state['client_reports'] = []
         state['full_tech_preset'] = True
         state['uid'], state['token'] = old['uid'], old['token']
         state['main'].update(nickname=DEFAULT_NICKNAME, self_desc=DEFAULT_SELF_DESC,

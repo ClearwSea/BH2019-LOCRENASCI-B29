@@ -44,7 +44,12 @@ class GrowthTests(unittest.TestCase):
             save.data['main'].update(level=80,scoin=10000)
             save.data['materials']=[{'id':1001,'num':2},{'id':3000,'num':1}]
             save.data['avatars'][0]['fragment']=20
-            save.data['weapons'].append({'id':20001,'unique_id':3,'level':1,'exp':0,'is_protected':True}); save.commit()
+            save.data['weapons'].extend([
+                dict(id=20001, unique_id=3, level=1, exp=0, is_protected=True),
+                dict(id=25001, unique_id=4, level=15, exp=0),
+                dict(id=25001, unique_id=5, level=1, exp=0),
+            ])
+            save.commit()
             def cycle(change):
                 http,tcp=game.start(root,path,0,0)
                 threads=[threading.Thread(target=x.serve_forever,daemon=True) for x in (http,tcp)]
@@ -64,6 +69,13 @@ class GrowthTests(unittest.TestCase):
                             request(29,game.field(1,101),(11,25,27))
                             request(31,equipment(3,1,3000,1),(11,25,27))
                             request(74,game.field(1,1)+game.field(2,1),(11,25,27))
+                            evo = C.field(1, C.field(1,3)+C.field(2,4))+C.field(2,C.field(1,C.field(1,3)+C.field(2,5)))
+                            packets = request(37, evo, (28,11,27,25))
+                            self.assertEqual(C.decode(bytes.fromhex(packets[0]['body_hex'])), {1: [5,4]})
+                            weapon_ids = {w[1][0]:w[2][0] for w in map(C.decode, C.decode(
+                                bytes.fromhex(packets[2]['body_hex']))[2])}
+                            self.assertEqual(weapon_ids[4], 25002)
+                            self.assertNotIn(5, weapon_ids)
                             def sale(uid): return game.field(1,game.field(1,game.field(1,3)+game.field(2,uid)+game.field(3,1)))
                             for uid in (1,3):
                                 conn.sendall(frame29.pack(33,sale(uid)))
@@ -84,6 +96,10 @@ class GrowthTests(unittest.TestCase):
                     for server in (http,tcp): server.shutdown(); server.server_close()
                     for thread in threads: thread.join()
             cycle(True); cycle(False)
+            weapons = {w['unique_id']: w['id'] for w in Save(path).data['weapons']}
+            self.assertEqual(weapons[4], 25002)
+            self.assertNotIn(5, weapons)
+            self.assertNotIn(3, weapons)
 
     def test_skill_protection_and_disjoin(self):
         with tempfile.TemporaryDirectory(dir=SCRATCH) as temp:

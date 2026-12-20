@@ -34,6 +34,9 @@ class Events55(unittest.TestCase):
         st=sv.reload()
         a=next(x for x in st['avatars'] if x['id']==102)
         a['fragment']=0
+        # R121 preserves the 29 fragments already observed before spending.
+        self.assertEqual(missions.projection(st)[0][95339],(3,1))
+        st['story_earned'].remove(95339)
         self.assertEqual(missions.projection(st)[0][95339],(2,0))
         gm.grant(sv,dict(items=[dict(kind='avatar_card',id=60102,count=1)]))
         st=sv.reload()

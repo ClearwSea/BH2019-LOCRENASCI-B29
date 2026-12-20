@@ -85,6 +85,8 @@ def query(save,c):
 
 
 def add_exp(state, ids, exp):
+    from modules29.daily import roll_goodfeel
+    roll_goodfeel(state)
     for avatar in state['avatars']:
         if avatar['id'] in ids and avatar.get('star'):
             for key in ('touch_goodfeel','today_has_add_goodfeel'):

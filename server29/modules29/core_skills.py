@@ -66,6 +66,9 @@ def display_groups(avatar):
 
 def update_setting(save, body, c, catalog):
     req = c.decode(body)
+    if req.get(1) == [3]:
+        from modules29.social import save_display_access
+        return save_display_access(save, req, c)
     if req.get(1) != [4] or len(req.get(4,())) != 1 or not isinstance(req[4][0],bytes):
         return False
     value = c.decode(req[4][0])

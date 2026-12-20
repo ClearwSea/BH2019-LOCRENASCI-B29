@@ -49,6 +49,7 @@ class MainStoryTests(unittest.TestCase):
             state["main"]["hcoin"] = 5000
             state["main"]["stamina"] = 500
             state["stages"] = [row for row in state["stages"] if row["id"] != 10102]
+            state["stages"].extend(dict(id=i, progress=1) for i in (10205, 10206))
             save.write_text(json.dumps(state), encoding="utf8")
 
             servers = self._start(root, save)

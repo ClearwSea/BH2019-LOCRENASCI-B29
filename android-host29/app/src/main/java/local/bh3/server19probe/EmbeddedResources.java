@@ -91,6 +91,7 @@ final class EmbeddedResources {
     }
     private static void extract(Context context, InputStream source, Map<String, JSONObject> expected, Progress progress, BytesProgress bytes) throws Exception {
         int done = 0, total = expected.size();
+        byte[] pendingIndex = null;
         try (ZipInputStream zip = new ZipInputStream(source)) {
             ZipEntry entry; byte[] buffer = new byte[131072];
             while ((entry = zip.getNextEntry()) != null) {
@@ -100,6 +101,17 @@ final class EmbeddedResources {
                 File parent = file.getParentFile();
                 if (!parent.mkdirs() && !parent.isDirectory()) throw new IOException("无法创建资源目录");
                 if (file.exists()) {
+                    if (VIDEO_INDEX.equals(entry.getName()) && previousVideoIndex(file)) {
+                        // Keep the previous list usable until all of its new movies are installed.
+                        int length = item.getInt("size");
+                        pendingIndex = new byte[length];
+                        new DataInputStream(zip).readFully(pendingIndex);
+                        if (zip.read() != -1 || !hash(pendingIndex).equals(item.getString("sha256")))
+                            throw new IOException("视频清单校验失败，现有清单保持不变");
+                        bytes.add(length);
+                        done++;
+                        continue;
+                    }
                     if (!verified(file, item)) throw new IOException("现有资源与资源包不一致，未覆盖：" + entry.getName());
                     MessageDigest existingDigest = MessageDigest.getInstance("SHA-256");
                     long existingSize = 0; int count;
@@ -164,6 +176,11 @@ final class EmbeddedResources {
             }
         }
         if (!expected.isEmpty()) throw new IOException("Missing resources");
+        if (pendingIndex != null) {
+            File file = target(context, VIDEO_INDEX);
+            if (!previousVideoIndex(file)) throw new IOException("导入期间视频清单发生变化，未覆盖");
+            writeIndex(file, pendingIndex, null);
+        }
     }
     static boolean verified(File file, JSONObject item) throws Exception { return verified(file, item, null); }
     private static boolean verified(File file, JSONObject item, BytesProgress bytes) throws Exception {
@@ -205,6 +222,13 @@ final class EmbeddedResources {
     }
     private static final String VIDEO_INDEX="external/assets/Video/Version.txt";
     private static final String VIDEO_LINE="Video/B29_ActiveGacha.mp4\t1\n";
+    // V0.1.0 and V0.2.0 shipped the same list. A running client adds VIDEO_LINE.
+    private static boolean previousVideoIndex(File file) throws Exception {
+        if (!file.isFile() || (file.length() != 6041 && file.length() != 6069)) return false;
+        String digest = hash(read(new FileInputStream(file)));
+        return digest.equals("794fc216218e0c6d90f20102faadb9e5470bf2a61ea808c8f724efa641f288f6")
+                || digest.equals("937486f899a89849b860876fd53df92461754efebda547167d1c685e7cc5ef28");
+    }
     private static final Set<String> SUPPLY_MOVIES=new HashSet<>(Arrays.asList(
         "external/assets/Video/Kiana_Gacha.mp4", "external/assets/Video/Himeko_Gacha_Fix.mp4",
         "external/assets/Video/2.9_Gacha.mp4"));
@@ -219,11 +243,14 @@ final class EmbeddedResources {
         if(!enable && !Arrays.equals(Arrays.copyOfRange(current,size,current.length),line)) return;
         byte[] original=Arrays.copyOf(current,size);
         if(!hash(original).equals(item.getString("sha256"))) return;
+        writeIndex(file,original,enable ? line : null);
+    }
+    private static void writeIndex(File file, byte[] original, byte[] suffix) throws Exception {
         File part=File.createTempFile("b29-index-", ".part", file.getParentFile());
         try {
             try(FileOutputStream out=new FileOutputStream(part)) {
                 out.write(original);
-                if(enable) out.write(line);
+                if(suffix != null) out.write(suffix);
                 out.getFD().sync();
             }
             Os.rename(part.getPath(),file.getPath());

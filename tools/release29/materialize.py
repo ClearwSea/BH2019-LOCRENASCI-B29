@@ -4,8 +4,8 @@ from zipfile import ZipFile
 import argparse, hashlib, json
 
 ROOT = Path(__file__).resolve().parents[2]
-MAIN = 'c728960d98921f29bc1010d2a06430da9e8a7ca6e42c75135b30d5c38bed952b'
-SUP = '2687d2acdfd1ecdbc52644eb7f8ff02ed05c480fdd47b2a76e510bba680df0ea'
+MAIN = 'e3b82646b6252a8cc554a2a139b6d97aee0e3efae53ebfe6d326d70373149937'
+SUP = 'a23996ec98e2a4fd3ca8c1a3fbcb269204f6c0e8f6af8fcee28266e4029472ed'
 
 
 def digest(file):
@@ -15,7 +15,7 @@ def digest(file):
 
 def materialize(main, supplements, target):
     if digest(main) != MAIN or digest(supplements) != SUP:
-        raise ValueError('Expected the B29 v0.2.0 main ZIP and v0.1.0 supplement')
+        raise ValueError('Expected the B29 v0.3.0 main ZIP and v0.3.0 supplement')
     target.mkdir(parents=True, exist_ok=False)
     with ZipFile(main) as package, ZipFile(supplements) as extra:
         plan = json.loads(package.read('app/plan.json'))
@@ -28,7 +28,7 @@ def materialize(main, supplements, target):
             dest.parent.mkdir(parents=True, exist_ok=True)
             if relative.name in ('host.zip', 'x86-host.zip', 'plan.json'):
                 data = package.read(member)
-            elif relative.name.startswith('x86_') or relative.name=='story_cg29.py':
+            elif relative.name.startswith('x86_') or relative.name in ('story_cg29.py','tower_jump03.lua','battle-lab.lua'):
                 src = ROOT / 'tools/packager29' / relative.name
                 data = src.read_bytes()
                 if data != package.read(member):

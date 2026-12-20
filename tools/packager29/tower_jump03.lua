@@ -23,11 +23,17 @@ do
                     -- Both ends share the lock, including the destination enter event.
                     busy = true
                     repeatBoth(false)
-                    LevelDesign:TriggerJumpAction(avatar, source, dest, target, 60, 0, 3, 3)
+                    -- Lua 5.1 cannot yield through pcall. Only guard the synchronous
+                    -- engine calls, keeping both pads on the same recovery path.
+                    local jumped = pcall(LevelDesign.TriggerJumpAction, LevelDesign,
+                                         avatar, source, dest, target, 60, 0, 3, 3)
                     do_wave({2})
                     -- Follow the current avatar even after a switch. A rejected jump
                     -- remains far from the destination and can be retried after 2s.
-                    while LevelDesign:GetLocalAvatarDistanceToSpawnPoint(target) <= 4 do
+                    while jumped do
+                        local ok, distance = pcall(LevelDesign.GetLocalAvatarDistanceToSpawnPoint,
+                                                   LevelDesign, target)
+                        if not ok or type(distance) ~= "number" or distance > 4 then break end
                         do_wave({0.1})
                     end
                     busy = false

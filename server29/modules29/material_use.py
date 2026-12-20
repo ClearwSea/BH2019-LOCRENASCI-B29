@@ -127,6 +127,11 @@ def use(save, body, c, catalog):
             return reply(8)
         if not 1 <= num <= max(row['MultiUse'],1):
             return reply(16)
+        if row['useType'] == 6:
+            if num != 1:
+                return reply(16)
+            rc, _ = battle_stage.activate_trial(save, battle_stage.TRIAL_SAMPLES.get(mid))
+            return reply({0: 0, 2: 11, 3: 2, 5: 12}.get(rc, 1))
         with save.lock:
             state = deepcopy(save.reload())
             level = state['main']['level']

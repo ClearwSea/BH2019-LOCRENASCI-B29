@@ -2,6 +2,15 @@
 import json
 from pathlib import Path
 
+# MechPaper_Info1/3/4/5 list model families. Each model has four MechData
+# variants. Their original weights are unknown, so sample uniformly offline.
+PAPER_FAMILIES = {
+    1: {1, 3, 8, 9, 11, 12, 15, 16, 5, 7},
+    3: {4, 6, 10, 14, 17, 2, 13},
+    4: {19, 20, 21, 22, 8, 9},
+    5: {7, 13, 18, 10, 15, 16, 17},
+}
+
 RECIPES = {int(k): tuple(v) for k,v in json.loads(
     (Path(__file__).resolve().parents[1]/'fixtures/mecha67.json').read_bytes()).items()}
 

@@ -115,7 +115,10 @@ class TestOpenWorld29(unittest.TestCase):
             self.assertIn(11, md)  # quest_data
             self.assertIn(12, md)  # tech_data
 
-        # Activate Map 2
+        # Normal activation must not create Sakura completion receipts.
+        self.assertNotEqual(self._call(1059, self.codec.field(1, 2))[2], 0)
+        self.assertNotIn(308, self.save.data["openworld"]["finish_story_ids"])
+        self.save.data["openworld"]["finish_story_ids"].append(308)
         rcmd, pl, r = self._call(1059, self.codec.field(1, 2))
         self.assertEqual((rcmd, r), (1060, 0))
 
@@ -124,7 +127,12 @@ class TestOpenWorld29(unittest.TestCase):
         self.assertEqual((rcmd, r), (502, 0))
 
     def test_story_and_cycle_advance(self):
-        # Accept -> Progress -> Reward for story 111 (end of cycle 1)
+        for sid in range(101, 111):
+            req = self.codec.field(1, sid)
+            self.assertEqual(self._call(503, req)[2], 0)
+            target = openworld.ow_catalog()["stories"][str(sid)]["max_count"]
+            self.assertEqual(self._call(505, req + self.codec.field(2, target))[2], 0)
+            self.assertEqual(self._call(507, req)[2], 0)
         self.assertEqual(self._call(503, self.codec.field(1, 111))[2], 0)
         self.assertEqual(self._call(505, self.codec.field(1, 111) + self.codec.field(2, 1))[2], 0)
         rcmd, pl, rc = self._call(507, self.codec.field(1, 111))
@@ -185,7 +193,8 @@ class TestOpenWorld29(unittest.TestCase):
         self.assertEqual((rcmd, rc), (528, 0))
         quests = self.codec.decode(pl).get(2, [])
         self.assertGreaterEqual(len(quests), 1)
-        qid = self.codec.decode(quests[0])[2][0]
+        keys = {r["key_quest_id"] for r in openworld.ow_catalog()["quest_levels"]["1"].values()}
+        qid = next(i for q in quests if (i := self.codec.decode(q)[2][0]) not in keys)
 
         # Choose -> Finish -> Reward
         self.assertEqual(self._call(529, self.codec.field(1, 1) + self.codec.field(2, qid))[2], 0)
@@ -201,6 +210,8 @@ class TestOpenWorld29(unittest.TestCase):
 
     def test_peripherals_cook_tech_boss_mecha(self):
         # Cook
+        self.save.data["materials"] = [{"id": r["id"], "num": r["num"]}
+                                       for r in openworld.ow_catalog()["cooks"]["1010"]["costs"]]
         self.assertEqual(self._call(543, self.codec.field(1, 1010) + self.codec.field(2, 101) + self.codec.field(3, 1))[2], 0)
         self.assertEqual(self.save.reload()["openworld"]["cooks"]["1010"], 1)
 

@@ -32,11 +32,22 @@ class NewbieTest(unittest.TestCase):
             self.assertEqual(self.req(334)[2], [day])
             self.req(336, day)
             self.req(336, day, 1)
-            self.now.return_value += 172800
+            self.now.return_value += 86400
         self.assertEqual(self.req(334)[3], list(range(1,8)))
         st = self.save.reload()
         self.assertEqual(next(a for a in st['avatars'] if a['id']==112)['star'],2)
         self.assertEqual(sum(x['level']==10 for x in st['weapons']+st['stigmata']),5)
+
+    def test_gap_requires_new_streak_without_losing_claims(self):
+        self.req(336, 1)
+        self.now.return_value += 172800
+        self.assertEqual(self.req(334)[2], [1])
+        self.req(336, 1, 1)
+        self.req(336, 2, 1)
+        for day in range(2, 8):
+            self.now.return_value += 86400
+            self.req(336, day)
+        self.assertTrue(any(a['id'] == 112 for a in self.save.reload()['avatars']))
 
     def test_level_and_deferred_gear(self):
         st = self.save.reload()

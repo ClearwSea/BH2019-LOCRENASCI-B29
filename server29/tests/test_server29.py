@@ -251,7 +251,7 @@ class Tests(unittest.TestCase):
         try:
             with socket.create_connection(tcp.server_address,timeout=2) as c:
                 c.settimeout(2); auth(c); c.sendall(frame29.pack(127,b'')); guide=recv_packet(c)
-                self.assertEqual(s.decode(bytes.fromhex(guide['body_hex']))[2],[41001])
+                self.assertEqual(s.decode(bytes.fromhex(guide['body_hex']))[2],[41001,5002])
                 c.sendall(frame29.pack(10,b'')); rsp=recv_packet(c)
                 body=s.decode(bytes.fromhex(rsp['body_hex']))
                 self.assertEqual(body[2],[b'RestartTest']); self.assertEqual(body[3],[2])

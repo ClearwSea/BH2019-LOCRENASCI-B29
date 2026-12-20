@@ -127,14 +127,8 @@ def draw(save, body, c, catalog):
                     if not split or existing.get('fragment', 0) + split > 9999: raise ValueError('fragment limit')
                     existing['fragment'] = existing.get('fragment', 0) + split
                 else:
-                    if len(state['weapons']) + len(state['stigmata']) >= equipment_limit(state): raise ValueError('equipment limit')
-                    uid = max((r['unique_id'] for k in ('weapons','stigmata') for r in state[k]), default=0) + 1
-                    if uid > 0xffffffff: raise ValueError('uid overflow')
-                    state['weapons'].append({'id':meta['weapon'],'unique_id':uid,'level':1,'exp':0})
-                    if existing is None:
-                        existing = {'id':meta['avatar'],'fragment':0}
-                        state['avatars'].append(existing)
-                    existing.update(star=meta['star'],level=1,exp=0,weapon_unique_id=uid,stigmata_unique_id_1=0,stigmata_unique_id_2=0,stigmata_unique_id_3=0)
+                    from modules29.onboarding import recruit
+                    recruit(state, meta)
             else:
                 if len(state['weapons']) + len(state['stigmata']) >= equipment_limit(state): raise ValueError('equipment limit')
                 uid = max((r['unique_id'] for k in ('weapons','stigmata') for r in state[k]), default=0) + 1

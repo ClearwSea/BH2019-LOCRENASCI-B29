@@ -59,7 +59,7 @@
 > - **AI / LLM / Agent 入口**：如果你是 AI/LLM/Agent，请先阅读总仓的 [Agent 使用说明：构建与游玩（通用版）](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/blob/main/docs/agent-guide.md)（[English](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/blob/main/docs/agent-guide.en.md)）和 [B29 专属说明](docs/agent-guide.md)（[English](docs/agent-guide.en.md)），先与用户确认目标版本与已有材料。
 > - 项目主要采用 **VIBECODING** 方式开发。实测范围见下方设备列表，部分玩法仍在完善。
 > - 仓库内项目不代表最新开发进度；开发者可在此基础上自行扩展与分支。
-> - 遇到异常请[提交 Issue](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/issues)，附启动页完整版本号（如 `B29-V0.2.0`）、设备或模拟器版本、Android 版本、复现步骤和脱敏截图。
+> - 遇到异常请[提交 Issue](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/issues)，附启动页完整版本号（如 `B29-V0.3.0`）、设备或模拟器版本、Android 版本、复现步骤和脱敏截图。
 
 ## ✨ 核心能力
 
@@ -79,7 +79,7 @@
 > [!CAUTION]
 > **素材与许可边界**
 >
-> 本仓库**不提供**原始游戏客户端和完整游戏资源包。游戏客户端、官方数据表、原生库和音视频均由外部输入提供。中文化数据、离线模板与配套补充图片（应用图标、公告头图、补给海报、舰桥轮播图等） 作为独立非开源补充资源包（`BH2019-LOCRENASCI-B29-Supplements`）在构建期按清单校验加载，不进入本仓库源码、构建主包或 CI，也不适用本项目 MIT 源码许可。
+> 本仓库**不提供**原始游戏客户端和完整游戏资源包。游戏客户端、官方数据表、原生库和音视频均由外部输入提供。中文化数据、离线模板、配套图片、17 段国服中文剧情动画和 2.9 中文版宣传片作为独立非开源补充资源包（`BH2019-LOCRENASCI-B29-Supplements`）在构建期按清单校验加载，不进入本仓库源码、构建主包或 CI，也不适用本项目 MIT 源码许可。
 >
 > 本项目为非官方的旧版本保存与研究项目，仅供个人学习、研究和怀旧体验。请自行准备有权使用的原始材料。原游戏及相关素材版权归各自权利人所有。请勿出售或上传游戏成品、私人存档和签名文件。
 
@@ -114,10 +114,10 @@
 
 | 文件 | 来源 | 用途与更新方式 |
 | --- | --- | --- |
-| `BH-LOCRENASCI-Builder-Base-Windows-x64.zip` | [通用底座最新发布](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/latest) | 解压后运行 `构建器.exe`。已有底座须满足 B29 发布页的最低要求，V0.2.0 使用 [1.1.1](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/tag/v1.1.1) 或兼容版本。 |
-| `BH2019-LOCRENASCI-B29-Builder-Main-v0.2.0.zip` | [B29 最新发布](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/latest) | **主包**，导入底座，提供构建界面、服务端、补丁与规则。 |
-| `BH2019-LOCRENASCI-B29-Supplements-v0.1.0.zip` | [B29 V0.1.0](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/tag/v0.1.0) | **补充资源**，在 B29 构建界面选择，包含中文化数据、模板与配套图片等。详见[资源与许可说明](NOTICE.md)。 |
-| `SHA256SUMS.txt` | 各自发布页 | 用对应仓库的校验表核对 ZIP。主包与补充包可使用不同版本号，已有补充包的哈希一致即可复用。 |
+| `BH-LOCRENASCI-Builder-Base-Windows-x64.zip` | [通用底座最新发布](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/latest) | 解压后运行 `构建器.exe`。已有底座须满足 B29 发布页的最低要求，V0.3.0 使用 [1.1.1](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/tag/v1.1.1) 或兼容版本。 |
+| `BH2019-LOCRENASCI-B29-Builder-Main-v0.3.0.zip` | [B29 最新发布](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/latest) | **主包**，导入底座，提供构建界面、服务端、补丁与规则。 |
+| `BH2019-LOCRENASCI-B29-Supplements-v0.3.0.zip` | [B29 V0.3.0](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/tag/v0.3.0) | **补充资源**，在 B29 构建界面选择，包含中文化数据、模板、配套图片和中文视频。详见[资源与许可说明](NOTICE.md)。 |
+| `SHA256SUMS.txt` | 各自发布页 | 底座使用总仓的校验表。主包和补充包均使用 B29 V0.3.0 的校验表。旧版补充包无法沿用。 |
 | `client-resources.zip` | 本机构建后生成 | **手机资源包**，与同次生成的 APK 配套，在手机启动页选择。 |
 
 - **首次使用**：将基础包解压到 C 盘较短的路径（如 `C:\BH3Builder`，路径过深可能导致 Android 工具无法启动）→ 运行 `构建器.exe` → 点击「导入构建主包」选择 B29 主包 ZIP（无需手动覆盖程序目录）→ 选中 B29 → 点击「打开构建界面」→ 选择输入材料并构建。
@@ -142,12 +142,12 @@
 
 | 构建目标 | 命令行参数 | 输出目录中的 APK |
 | --- | --- | --- |
-| A32 手机（`armeabi-v7a`） | 支持 32 位 ARM 应用 | `BH2019-LOCRENASCI-B29-v0.2.0-A32.apk` |
-| X86 模拟器（`x86`） | 支持 32 位 x86 应用 | `BH2019-LOCRENASCI-B29-v0.2.0-X86.apk` |
+| A32 手机（`armeabi-v7a`） | 支持 32 位 ARM 应用 | `BH2019-LOCRENASCI-B29-v0.3.0-A32.apk` |
+| X86 模拟器（`x86`） | 支持 32 位 x86 应用 | `BH2019-LOCRENASCI-B29-v0.3.0-X86.apk` |
 
 一次生成两份 APK，无需手动切换架构。暂未提供原生 64 位版本。选好四项输入和「输出目录」后点击「开始构建」。路径过长时可直接粘贴到输入框。完成后点击「打开输出目录」，若无法打开，可点击「复制输出路径」后粘贴到资源管理器。
 
-`B29-v0.2.0/` 下同时生成 `client-resources.zip`（含主游戏 OBB 与配套资源）和 `receipt.json`（构建回执，含签名证书信息与文件摘要）。请保留回执以便复核。
+`B29-v0.3.0/` 下同时生成 `client-resources.zip`（含主游戏 OBB 与配套资源）和 `receipt.json`（构建回执，含签名证书信息与文件摘要）。请保留回执以便复核。
 
 命令行构建时，在仓库根目录打开 PowerShell。`$base` 指向底座根目录，`$main` 指向主包 ZIP，`$jp`、`$obb`、`$cn`、`$sup` 依次指向上述四项输入，`$out` 指向新的空输出目录。
 
@@ -162,11 +162,11 @@ $py = Join-Path $base 'tools/python/python.exe'
 ### 安装与首次启动
 
 1. 设备需运行 **Android 7.0 及以上**。支持 32 位 ARM 的手机选择 A32，支持 32 位 x86 的模拟器选择 X86。将对应 APK 和同次构建的 `client-resources.zip` 传到目标设备。
-2. 安装 APK，打开「崩坏3·2019 独立版」，核对启动页版本号 `B29-V0.2.0 [A32]` 或 `B29-V0.2.0 [X86]`。系统若拒绝安装，请先检查架构和旧包签名，勿直接卸载或清除数据。
+2. 安装 APK，打开「崩坏3·2019 独立版」，核对启动页版本号 `B29-V0.3.0 [A32]` 或 `B29-V0.3.0 [X86]`。系统若拒绝安装，请先检查架构和旧包签名，勿直接卸载或清除数据。
 3. 首次使用时在启动页导入 `client-resources.zip`，无需解压或单独复制 OBB。等待资源导入完成。
 4. 通过「存档编辑」新建开荒档或满级档，也可导入已有的兼容存档。确认当前存档后开始游戏，若出现《用户协议》，请自行阅读并选择。
 
-本次沿用 V0.1.0 正式版补充包。首次启动建议额外预留 300 MB 处理语音资源。若退回 V0.1.0，请先备份存档，再重新导入原版资源包。
+**从旧版升级到 V0.3.0** 时，请同时下载新版主包和补充包，沿用原签名密钥重新构建。覆盖安装后，也要在启动页导入同次生成的 `client-resources.zip`。新版补充包提供 17 段国服中文剧情动画和 2.9 中文版宣传片《快雪迎春》。之前已观看或跳过的宣传片可能不会再次播放。首次启动建议额外预留 300 MB 处理语音资源。回退前请阅读[已知限制](docs/KNOWN_ISSUES.md)。
 5. 如遇资源导入异常、路径过长或签到显示问题，请先查阅[已知限制与排查](docs/KNOWN_ISSUES.md)。
 
 <a id="source"></a>
@@ -193,7 +193,7 @@ $py = Join-Path $base 'tools/python/python.exe'
 <details>
 <summary>📱 已实测设备列表（点击展开）</summary>
 
-V0.2.0 成品在 Android 12 手机与 Android 14 模拟器上使用已有资源进入舰桥并查看公告。此前轮次还覆盖了 Android 9、全新安装、资源导入、开荒档与满级档、签到、补给及双深渊。不同版本的测试范围有所区别。
+V0.3.0 在 Android 12 手机和 Android 14 模拟器上完成旧版资源升级，进入舰桥并查看了公告。Android 9 与全新安装由早期版本验证。详见[已知限制](docs/KNOWN_ISSUES.md)。
 
 | 环境 | 系统 | 构建目标 |
 | --- | --- | --- |

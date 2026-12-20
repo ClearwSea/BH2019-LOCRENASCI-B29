@@ -39,7 +39,20 @@ def main_data(save, body, codec):
     codec.decode(body)
     with save.lock:
         now = resource_recovery.clock()
-        main = resource_recovery.project_main(save.reload(now=now), now)
+        from modules29.onboarding import repair_guides, reconcile
+        from modules29.story_missions import remember_earned, repair_rewards
+        from modules29.battle_stage import story_exp_floor
+        from modules29.home_full import recover_training
+        state = save.reload(now=now)
+        # Materialize legacy repairs on main sync, never on unrelated read-only requests.
+        recovered = recover_training(state, int(now))
+        catchup = story_exp_floor(state)
+        recruited = reconcile(state)
+        repaired = repair_rewards(state, codec)
+        guides = repair_guides(state, codec)
+        if remember_earned(state) or guides or repaired or recruited or catchup or recovered:
+            save.commit()
+        main = resource_recovery.project_main(state, now)
     if not main.get("birthday"):
         main["birthday"] = 19950101
     return 11, codec.field(1, 0) + codec.encode_record(main, MAIN_TAGS), 0
@@ -72,9 +85,15 @@ def avatar_data(save, body, codec):
 def equipment_data(save, body, codec):
     request = codec.decode(body)
     selectors = {tag: codec.numeric_list(request, tag) for tag in (1, 2, 3)}
+    state = save.reload()
+
+    def selected(collection, tag, key):
+        ids = set(selectors[tag])
+        return (row for row in state[collection] if 0 in ids or row[key] in ids)
+
     response = bytearray(codec.field(1, 0))
     for tag, collection in ((1, "weapons"), (2, "stigmata")):
-        for row in save.select(collection, selectors[tag], "unique_id"):
+        for row in selected(collection, tag, "unique_id"):
             payload = codec.encode_record(row, EQUIPMENT_TAGS)
             if collection == "stigmata":
                 from modules29.p9_growth import rune_wire
@@ -84,12 +103,11 @@ def equipment_data(save, body, codec):
                 for key, field in (("rune_list", 9), ("wait_select_rune_list", 10)):
                     payload += b"".join(codec.field(field, rune_wire(rune, codec)) for rune in row.get(key, ()))
             response.extend(codec.field(tag + 1, payload))
-    for material in save.select("materials", selectors[3]):
+    for material in selected("materials", 3, "id"):
         # JP merges material entries even for a full 27. Omitting the
         # last consumed unit leaves a phantom stack until relogin.
         if material["num"] >= 0:
             response.extend(codec.field(4, codec.encode_record(material, MATERIAL_TAGS)))
-    state = save.reload()
     mecha_sel = codec.numeric_list(request, 4)
     for mecha in state.get("mechas", ()):
         uid = int(mecha.get("unique_id", 0) or 0)
@@ -101,7 +119,7 @@ def equipment_data(save, body, codec):
     return 27, bytes(response), 0
 
 
-def stage_data(save, body, codec):
+def stage_data(save, body, codec, *, removed=()):
     ids = codec.numeric_list(codec.decode(body), 1)
     payload = bytearray(codec.field(1, 0))
     from contextlib import nullcontext
@@ -111,17 +129,35 @@ def stage_data(save, body, codec):
         if hasattr(save, "commit") and battle_stage.rollover_attempts(state):
             save.commit()
     eligible = extra_story.eligible_stage_ids(state)
-    rows = [row for row in state['stages']
-            if row['id'] in eligible or extra_story.extra_stage_config(row['id']) is None]
+    progress = battle_stage.MainProgress(state)
+    stages = battle_stage.main_catalog()['stages']
+    rows = []
+    for row in state['stages']:
+        sid = row['id']
+        meta = stages.get(str(sid))
+        if meta:
+            if not progress.allows(meta):
+                continue
+            if 'challenge_index_list' in row:
+                row = dict(row, challenge_index_list=sorted(progress.medals.get(sid, ())))
+        elif sid not in eligible and extra_story.extra_stage_config(sid) is not None:
+            continue
+        rows.append(row)
     seen_ids = {int(r['id']) for r in rows}
     for proj in (
-        *battle_stage.project_main_stages(state),
+        *battle_stage.project_main_stages(state, progress),
         *({'id': sid, 'progress': 0} for sid in sorted(eligible - seen_ids)),
     ):
         pid = int(proj['id'])
         if pid not in seen_ids:
             seen_ids.add(pid)
             rows.append(proj)
+    # JP merges stage rows even for is_all. Explicitly clear only formerly
+    # present entries in the reset push. Future 41 reads remain eligibility-only.
+    if removed:
+        rows = [row for row in rows if row['id'] not in removed]
+        rows.extend(dict(id=sid, progress=0, enter_times=0, reset_times=0, is_done=False)
+                    for sid in sorted(removed))
     rows = [row for row in rows if row['id'] != battle_lab29.STAGE_ID]
     rows.append({'id': battle_lab29.STAGE_ID, 'progress': 0, 'enter_times': 0, 'reset_times': 0, 'is_done': False})
     for row in rows:
@@ -149,11 +185,12 @@ def stage_data(save, body, codec):
 def teams(save, body, codec):
     codec.decode(body)
     payload = bytearray(codec.field(1, 0))
-    for row in save.reload()["teams"]:
+    state = save.reload()
+    for row in state["teams"]:
         team = codec.field(1, row["stage_type"])
         team += b"".join(codec.field(2, avatar_id) for avatar_id in row["avatar_ids"])
         payload.extend(codec.field(2, team))
-    for row in save.reload().get('custom_teams', []):
+    for row in state.get('custom_teams', []):
         team = codec.field(1, row['team_id'])
         if 'name' in row:
             team += codec.field(2, row['name'])
@@ -163,9 +200,19 @@ def teams(save, body, codec):
 
 
 def guides(save, body, codec):
+    from modules29.onboarding import TEAM_GUIDE, team_prompt_unavailable
     codec.decode(body)
+    # JP opens an empty one-time dialog on first recruitment unless 5002
+    # is acknowledged before opening the roster. Suppress only that prompt
+    # on the wire, without creating completion or reward receipts.
+    state = save.reload()
+    finished = state["finished_guides"]
+    if 5002 not in finished:
+        finished = [*finished, 5002]
+    if TEAM_GUIDE not in finished and team_prompt_unavailable(state):
+        finished = [*finished, TEAM_GUIDE]
     payload = codec.field(1, 0) + b"".join(
-        codec.field(2, guide_id) for guide_id in save.reload()["finished_guides"]
+        codec.field(2, guide_id) for guide_id in finished
     )
     return 128, payload, 0
 

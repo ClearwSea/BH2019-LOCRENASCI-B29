@@ -105,6 +105,8 @@ def _encode_detail(detail: dict, c) -> bytes:
     out.extend(c.field(3, int(detail['level'])))
     out.extend(c.field(4, _encode_avatar_detail(detail['leader_avatar'], c)))
     out.extend(c.field(5, str(detail.get('self_desc', ''))))
+    if 'total_wiki_score' in detail:
+        out.extend(c.field(37, detail['total_wiki_score']))
     return bytes(out)
 
 
@@ -130,34 +132,145 @@ def recommend_friend_list(save, body, c, catalog):
     return 77, bytes(out), 0
 
 
+def _own_avatar(state, row):
+    from modules29.core_skills import display_groups
+
+    def item(collection, key):
+        uid = row.get(key)
+        return next((r for r in state[collection] if uid and r['unique_id'] == uid), None)
+
+    avatar = dict(avatar_id=row['id'], avatar_star=row['star'], avatar_level=row['level'],
+                  dress_id=row.get('dress_id'), skill_list=display_groups(row),
+                  avatar_combat=row.get('avatar_combat'),
+                  weapon=item('weapons', 'weapon_unique_id'))
+    for idx in (1, 2, 3):
+        avatar[f'stigmata_{idx}'] = item('stigmata', f'stigmata_unique_id_{idx}')
+    return avatar
+
+
+def _profile(state, target):
+    if target != state['uid']:
+        friend = assistant(target)
+        return (friend['detail'] if friend else None), {}
+    owned = {a['id']: a for a in state['avatars'] if a.get('star')}
+    if not owned:
+        return None, {}
+    main = state['main']
+    leader = owned.get(main.get('assistant_avatar_id')) or next(iter(owned.values()))
+    _, scores = _collection_counts(state)
+    return dict(uid=target, nickname=main['nickname'], level=main['level'], total_wiki_score=sum(scores.values()),
+                self_desc=main.get('self_desc', ''), leader_avatar=_own_avatar(state, leader)), owned
+
+
 def player_detail(save, body, c, catalog):
     """72 GetPlayerDetailDataReq -> 73 GetPlayerDetailDataRsp."""
-    req = c.decode(body) if body else {}
-    target_vals = req.get(1, [])
-    if len(target_vals) != 1 or not isinstance(target_vals[0], int):
+    req = c.decode(body)
+    if set(req) != {1} or len(req[1]) != 1 or type(req[1][0]) is not int:
         return 73, c.field(1, 1), 1
-    friend = assistant(target_vals[0])
-    if friend is None:
+    detail, _ = _profile(save.reload(), req[1][0])
+    if detail is None:
         return 73, c.field(1, 1), 1
-    return 73, c.field(1, 0) + c.field(2, _encode_detail(friend['detail'], c)), 0
+    return 73, c.field(1, 0) + c.field(2, _encode_detail(detail, c)), 0
 
 
 def other_player_card(save, body, c, catalog):
     """590 GetOtherPlayerCardDataReq -> 591 GetOtherPlayerCardDataRsp."""
-    req = c.decode(body) if body else {}
-    target_vals = req.get(1, [])
-    if len(target_vals) != 1 or not isinstance(target_vals[0], int):
+    from modules29.social import visible_card_slots
+    req = c.decode(body)
+    if set(req) != {1} or len(req[1]) != 1 or type(req[1][0]) is not int:
         return 591, c.field(1, 1), 1
-    target = target_vals[0]
-    friend = assistant(target)
-    if friend is None:
+    target = req[1][0]
+    state = save.reload()
+    detail, owned = _profile(state, target)
+    if detail is None:
         return 591, c.field(1, 1) + c.field(2, target), 1
-    msg_data = c.field(1, 0) + c.field(2, 1)
-    card_data = c.field(1, target) + c.field(4, msg_data) + c.field(5, 0)
-    reply = (
-        c.field(1, 0)
-        + c.field(2, target)
-        + c.field(3, card_data)
-        + c.field(4, _encode_detail(friend['detail'], c))
-    )
+    card_data = c.field(1, target)
+    config = 1
+    if owned:
+        avatars, medals = visible_card_slots(state)
+        for index, aid in enumerate(avatars):
+            if aid:
+                avatar = _encode_avatar_detail(_own_avatar(state, owned[aid]), c)
+                card_data += c.field(2, c.field(1, index) + c.field(2, avatar))
+        for index, mid in enumerate(medals):
+            if mid:
+                card_data += c.field(3, c.field(1, index) + c.field(2, mid))
+        config = state.get('player_card', {}).get('msg_config', 1)
+    msg_data = c.field(1, 0) + c.field(2, config)
+    card_data += c.field(4, msg_data) + c.field(5, 0)
+    reply = (c.field(1, 0) + c.field(2, target) + c.field(3, card_data)
+             + c.field(4, _encode_detail(detail, c)))
     return 591, reply, 0
+
+
+def _record_panels(state, c):
+    """Read recorded results only. Inspecting one's card must not settle a season."""
+    now = int(time.time())
+    rt = state.get('endless_runtime', {})
+    sea = state.get('ow_endless_runtime', {})
+    if rt.get('current_mode') == 2:
+        rt = sea
+    out = bytearray()
+    if rt.get('begin', 0) <= now < rt.get('end', 0) and rt.get('group'):
+        value = rt.get('progress', rt.get('score', 0))
+        high = rt.get('max_progress', rt.get('max_score', 0))
+        if value or high:
+            result = (c.field(1, state['uid']) + c.field(2, value)
+                      + c.field(3, rt.get('progress_time', 0)) + c.field(6, high))
+            out.extend(c.field(4, c.field(1, rt['group']) + c.field(2, result)))
+    boss = state.get('exboss_runtime', {})
+    if boss.get('begin', 0) <= now < boss.get('end', 0):
+        rows = [r for r in boss.get('bosses', {}).values() if r.get('score', 0) > 0]
+        if rows:
+            arena = c.field(2, sum(r['score'] for r in rows))
+            for row in rows:
+                arena += c.field(3, c.field(1, row['boss_id']) + c.field(2, row['score']))
+            out.extend(c.field(5, arena + c.field(4, boss['rank_id'])))
+    return bytes(out)
+
+
+def _collection_counts(state):
+    """Offline display only. No ranking, score reward or ownership is written."""
+    from modules29.social import medals
+    owned = [a for a in state['avatars'] if a.get('star')]
+    counts = {
+        2: len({r['id'] for r in state['stigmata']}),
+        3: len({r['id'] for r in state['weapons']}),
+        4: len(set(state.get('dormitory', {}).get('has_unlock_furniture_id_list', ()))),
+        5: state.get('wiki_cg_count', 0),
+        6: len(medals(state)),
+        8: len({item for a in owned for item in a.get('dress_list', ()) if item}),
+        10: len(owned),
+    }
+    # Missing WIKI_ALL leaves JP's prefab (white tile and 1000000 points)
+    # unchanged. With no saved ranking, count one point per known entry in
+    # WikiType categories with a nonzero WikiCollectionCoef. Avatar and
+    # achievement counts are not scored. This does not award a Wiki rating.
+    scores = {key: count if key in (2, 3, 4, 5, 6, 8) else 0 for key, count in counts.items()}
+    return counts, scores
+
+
+def _collection_panel(state, c):
+    counts, scores = _collection_counts(state)
+    total = sum(scores.values())
+    data = c.field(6, c.field(1, 1) + c.field(2, sum(counts.values())) + c.field(3, total))
+    for key, count in counts.items():
+        data += c.field(6, c.field(1, key) + c.field(2, count) + c.field(3, scores[key]))
+    return data
+
+
+def show_profile(save, body, c, catalog):
+    """1771 GetSnsShowDataReq for the local record and collection tabs (SUCC=1)."""
+    req = c.decode(body)
+    fail = 1772, c.field(1, 2), 2
+    if (set(req) - {1, 2, 3, 4} or not {1, 2} <= set(req)
+            or any(len(v) != 1 or type(v[0]) is not int for v in req.values())):
+        return fail
+    section, target = req[1][0], req[2][0]
+    state = save.reload()
+    if target != state['uid'] or section not in (2, 3):
+        return fail
+    data = _record_panels(state, c) if section == 2 else _collection_panel(state, c)
+    payload = (c.field(1, 1) + c.field(2, section) + c.field(3, target)
+               + data + c.field(9, state['main']['level']))
+    return 1772, payload, 1

@@ -1,4 +1,4 @@
-"""Weekday / Material Activity (11 single-player activities, 84 stages), protocols & GM helpers."""
+"""Weekday / Material Activity, protocols & GM helpers."""
 from pathlib import Path
 import json
 import time
@@ -104,6 +104,8 @@ def record_clear(state: dict, stage_cfg: dict, now=None) -> None:
 def exchange_times(save, body, c, catalog):
     """259 ExchangeWeekDayActivityTimesReq -> 260 ExchangeWeekDayActivityTimesRsp."""
     req = c.decode(body)
+    if set(req) - {1, 2} or any(len(v) != 1 or type(v[0]) is not int for v in req.values()):
+        return 260, c.field(1, 2), 2
     aid = int(req.get(1, [0])[0])
     times = int(req.get(2, [1])[0])
     act = activity_config(aid)
@@ -113,16 +115,16 @@ def exchange_times(save, body, c, catalog):
     coin_cost = int(act.get("activityCoinCost", 0)) * times
     with save.lock:
         state = save.reload()
-        if int(state["main"]["level"]) < int(act["minPlayerLevel"]):
+        now = local_modes._now()
+        if not is_activity_open(state, aid, now):
             return 260, c.field(1, 2), 2
         if coin_cost > 0:
             mat = next((m for m in state.get("materials", []) if int(m.get("id", 0)) == coin_id), None)
             if mat is None or int(mat.get("num", 0)) < coin_cost:
                 return 260, c.field(1, 3), 3
+            # Keep the zero row for the client's incremental equipment merge.
             mat["num"] = int(mat["num"]) - coin_cost
-            if mat["num"] <= 0:
-                state["materials"] = [m for m in state["materials"] if int(m.get("id", 0)) != coin_id]
-        rt = _mut_runtime(state)
+        rt = _mut_runtime(state, now)
         key = str(aid)
         rt["exchanges"][key] = int(rt["exchanges"].get(key, 0)) + times
         save.commit()
@@ -162,6 +164,7 @@ def take_daily_compensation(save, body, c, catalog):
 
 def take_return_coin(save, body, c, catalog):
     """1219 TakeWeekDayActivityReturnCoinReq -> 1220 TakeWeekDayActivityReturnCoinRsp."""
+    from modules29.presets_gm import ROWS
     c.decode(body)
     with save.lock:
         state = save.reload()
@@ -170,13 +173,17 @@ def take_return_coin(save, body, c, catalog):
             return 1220, c.field(1, 2), 2
         mats = state.setdefault("materials", [])
         mat = next((m for m in mats if int(m.get("id", 0)) == 7034), None)
+        limit = ROWS["MaterialData"][7034]["quantityLimit"]
+        claimed = min(pending, limit - (mat["num"] if mat else 0))
+        if claimed <= 0:
+            return 1220, c.field(1, 2), 2
         if mat is None:
-            mats.append({"id": 7034, "num": pending})
+            mats.append({"id": 7034, "num": claimed})
         else:
-            mat["num"] = int(mat.get("num", 0)) + pending
-        state["weekday_return_coin"] = 0
+            mat["num"] += claimed
+        state["weekday_return_coin"] = pending - claimed
         save.commit()
-    return 1220, c.field(1, 0) + c.field(2, pending), 0
+    return 1220, c.field(1, 0) + c.field(2, claimed), 0
 
 
 # ---------------------------------------------------------------------------
@@ -223,7 +230,7 @@ def gm_describe_weekday(state: dict, now=None) -> dict:
 
 
 def gm_set_all_open(state: dict, enabled: bool) -> dict:
-    """Toggle all-day open override for all 11 single-player weekday/material activities."""
+    """Toggle all-day open override for weekday/material activities."""
     flag = bool(enabled)
     if flag:
         state["gm_weekday_all_open"] = True
@@ -238,4 +245,7 @@ def gm_reset_today(state: dict, now=None) -> dict:
     cleared_wins = sum(int(v) for v in rt.get("wins", {}).values())
     rt["wins"] = {}
     rt["exchanges"] = {}
+    for stage in state.get("stages", ()):
+        if "enter_times" in stage and weekday_stage_config(stage["id"]):
+            stage["enter_times"] = 0
     return {"cleared_wins": cleared_wins, "day": rt["day"]}

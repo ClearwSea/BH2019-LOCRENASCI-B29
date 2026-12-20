@@ -12,7 +12,9 @@ class DailyWire(unittest.TestCase):
   state={};monday=datetime(2026,12,7,0,tzinfo=timezone.utc).timestamp();r=daily.runtime(state,monday);r['daily_points']=10;r['weekly_points']=20;r['claims']=[1]
   tuesday=monday+86400;r=daily.runtime(state,tuesday);self.assertEqual((r['daily_points'],r['weekly_points'],r['claims']),(0,20,[]))
   r=daily.runtime(state,monday+7*86400);self.assertEqual((r['daily_points'],r['weekly_points']),(0,0))
-  with self.assertRaises(ValueError):daily.runtime(state,monday)
+  r['daily_points']=10;r['weekly_points']=20;r['claims']=[1]
+  r=daily.runtime(state,monday)
+  self.assertEqual((r['day'],r['daily_points'],r['weekly_points'],r['claims']),('2026-12-14',10,20,[1]))
  def test_tcp_restarts(self):
   old=os.environ.get('BH3_ENABLE_LOCAL_RECHARGE');os.environ['BH3_ENABLE_LOCAL_RECHARGE']='1'
   try:

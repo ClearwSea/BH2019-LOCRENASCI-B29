@@ -3,7 +3,7 @@
 import time
 
 from modules29.battle_stage import settlement_stage
-from modules29 import entry_snapshots, local_modes, resource_recovery
+from modules29 import entry_snapshots, extra_story, local_modes, resource_recovery
 
 EMPTY_SNAPSHOTS = {
     125: ("weekday_activities", 126, 3),
@@ -162,7 +162,6 @@ BRIDGE_COMPAT_RESPONSES = {
     692: (693, 0, None),    # SetFrameUseRsp (SUCC)
     755: (756, 0, None),    # GetRecommendMasterPupilRsp (SUCC empty)
     757: (758, 0, None),    # GetMasterPupilMainDataRsp (SUCC empty)
-    764: (765, 1, None),    # GetOtherMasterPupilRsp (FAIL)
     1694: (1695, 0, None),  # PhonePendantOpRsp (SUCC)
     # Chat / Chatworld / Chatgroup
     1645: (1646, 0, None),  # ChatReportRsp (SUCC)
@@ -252,19 +251,19 @@ def config(save, codec, note_open, catalog):
 
 
 def player_card(save, request, codec, note_open):
+    from modules29.social import visible_card_slots
     state = save.reload()
-    card = state.get("player_card")
-    owned = {avatar["id"] for avatar in state["avatars"]}
-    if (not card or len(card["avatar_ids"]) != 3 or len(card["medal_ids"]) != 3
-            or any(i and i not in owned for i in card["avatar_ids"]) or card["messages"]
-            or any(card["medal_ids"])):
-        note_open("card state missing or unsupported")
-        return None
+    card = state.get("player_card") or {}
+    avatars, badges = visible_card_slots(state)
     payload = bytearray(codec.field(1, 0))
     if 1 in request:
+        if len(request[1]) != 1 or type(request[1][0]) is not int:
+            return 581, codec.field(1, 1), 1
         payload.extend(codec.field(2, request[1][0]))
-    payload.extend(b"".join(codec.field(3, avatar_id) for avatar_id in card["avatar_ids"]))
-    payload.extend(b"".join(codec.field(4, medal_id) for medal_id in card["medal_ids"]))
+    payload.extend(b"".join(codec.field(3, avatar_id) for avatar_id in avatars))
+    payload.extend(b"".join(codec.field(4, medal_id) for medal_id in badges))
+    if "msg_config" in card:
+        payload.extend(codec.field(5, card["msg_config"]))
     payload.extend(codec.field(6, b""))  # JP initializes msg_list when this object is present.
     return 581, bytes(payload), 0
 
@@ -280,10 +279,11 @@ def settings(save, request, codec, note_open):
         payload += codec.field(2,kind)
     if kind in (0,1,2):
         payload += codec.field(3,int(cfg.get("weekly_guide_switch_on",False)))
-    if kind in (0,1,3):
-        for option in cfg.get("sns_show_priviledge_list", ()):
-            if type(option) is int:
-                payload += codec.field(4,option)
+    # Tag 4 is a repeated message. The legacy integer placeholders do not
+    # describe an SNS setting and must never be serialized as scalar tags.
+    if kind in (0, 1, 3):
+        from modules29.social import display_access_wire
+        payload += display_access_wire(state, 4, codec)
     if kind in (0,1,4):
         for a in state.get("avatars", ()):
             art = a.get("artifact")
@@ -291,6 +291,44 @@ def settings(save, request, codec, note_open):
                 value = codec.field(1,a["id"]) + codec.field(2,int(art.get("switch_on",True)))
                 payload += codec.field(5,value)
     return 1777, payload, 1
+
+
+def preview_settings(save, request, codec, note_open):
+    """1778 follows 591 even when the user is looking at their own card."""
+    from modules29 import friends, social
+    fail = 1779, codec.field(1, 2), 2
+    if set(request) != {1, 2} or any(len(v) != 1 or type(v[0]) is not int for v in request.values()):
+        return fail
+    target, kind = request[1][0], request[2][0]
+    state = save.reload()
+    own = target == state['uid']
+    if kind not in (1, 2, 3) or (not own and target not in friends.assistant_uids()):
+        return fail
+    settings = state if own else {}
+    payload = codec.field(1, 1) + codec.field(2, target) + codec.field(3, kind)
+    if kind in (1, 2):
+        payload += codec.field(4, int(settings.get('client_settings', {}).get('weekly_guide_switch_on', False)))
+    if kind in (1, 3):
+        payload += social.display_access_wire(settings, 5, codec, defaults=True)
+    return 1779, payload, 1
+
+
+def profile_mentors(save, request, codec, note_open):
+    """An offline profile has no master-pupil links. Do not invent a mentor."""
+    from modules29 import friends
+    try:
+        ids = codec.numeric_list(request, 1)
+    except ValueError:
+        return 765, codec.field(1, 1), 1
+    if set(request) != {1} or not ids or len(set(ids)) != len(ids):
+        return 765, codec.field(1, 1), 1
+    known = friends.assistant_uids() | {save.reload()['uid']}
+    if not set(ids) <= known:
+        return 765, codec.field(1, 8), 8
+    # PlayerCreditDialogV2 indexes both lists in parallel. An empty entry
+    # represents NONE, whereas a missing row raises ArgumentOutOfRange.
+    payload = codec.field(1, 0) + b"".join(codec.field(2, uid) for uid in ids)
+    return 765, payload + codec.field(3, b"") * len(ids), 0
 
 
 def client_report(save, request, codec, note_open):
@@ -356,26 +394,28 @@ def finish_guide(save, request, codec, note_open):
     return 130, payload + codec.field(3, 1), 0
 
 
-HANDLERS = {580: player_card, 1775: settings, 1226: client_report,
+HANDLERS = {580: player_card, 764: profile_mentors, 1775: settings, 1778: preview_settings,
+            1226: client_report,
             117: mission_progress, 447: warehouse, 129: finish_guide}
 COMMANDS = (
     HANDLERS.keys() | EMPTY_SNAPSHOTS.keys() | BRIDGE_COMPAT_RESPONSES.keys()
-    | entry_snapshots._ENTRY_COMMANDS.keys() | {110, 233, 602, 627}
+    | entry_snapshots._ENTRY_COMMANDS.keys() | {110, 233, 602, 627, 1771}
 )
 
 
 def medal_data(save, codec):
+    from modules29.social import medals as owned_medals
     with save.lock:
-        state = save.reload()
-        now = int(time.time())
-        medals = {int(k): v for k, v in state.get('abyss_medals', {}).items() if v > now}
-        medals.update({mid: 0 for mid in state.get('medals', [])})
+        medals = owned_medals(save.reload())
     rows = b''.join(codec.field(2, codec.field(1, mid) + codec.field(2, expiry))
                     for mid, expiry in sorted(medals.items()))
     return 550, codec.field(1, 0) + rows + codec.field(3, 1), 0
 
 
 def dispatch(cmd, save, body, codec, note_open, catalog):
+    if cmd == 1771:
+        from modules29 import friends
+        return friends.show_profile(save, body, codec, catalog)
     if cmd == 549:
         return medal_data(save, codec)
     if cmd == 1502:
@@ -404,7 +444,7 @@ def dispatch(cmd, save, body, codec, note_open, catalog):
         state = save.reload()
         rows = state.get('local_snapshots', {}).get('extra_story_chapters')
         try:
-            if rows is None or rows == []:
+            if rows is None or rows == [] or extra_story.live_chapters(state):
                 rows = local_modes.story(state)
             return 234, entry_snapshots.extra_story_activity(rows, ids[0], codec), 0
         except (KeyError, TypeError, ValueError, OverflowError) as exc:
@@ -413,7 +453,7 @@ def dispatch(cmd, save, body, codec, note_open, catalog):
     if cmd == 627:
         saved = save.reload()
         snapshots = saved.get('local_snapshots', {})
-        if 'ex_boss_info' in snapshots:
+        if 'ex_boss_info' in snapshots and 'exboss_runtime' not in saved:
             note_open('rank snapshot missing for existing boss progress')
             return 628, codec.field(1, 1), 1
         from modules29 import exboss
@@ -424,13 +464,23 @@ def dispatch(cmd, save, body, codec, note_open, catalog):
             note_open('challenge chapter request missing or invalid')
             return 603, codec.field(1, 1), 1
         state = save.reload()
+        key = str(ids[0])
+        runtime = state.get('extra_story_challenge_runtime', {})
         modes = state.get('local_snapshots', {}).get('extra_story_challenge_modes', {})
-        row = modes.get(str(ids[0])) if isinstance(modes, dict) else None
-        if row is None and isinstance(modes, dict) and not modes:
-            from modules29 import extra_story
+        row = None
+        try:
             live_payload = extra_story.encode_challenge_mode_rsp(state, ids[0], codec)
-            if live_payload is not None:
-                return 603, live_payload, 0
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            note_open('challenge projection unavailable: ' + str(exc))
+            return 603, codec.field(1, 1) + codec.field(5, ids[0]), 1
+        if live_payload is not None:
+            return 603, live_payload, 0
+        if isinstance(runtime, dict) and key in runtime:
+            note_open('invalid challenge mode')
+            return 603, codec.field(1, 1) + codec.field(5, ids[0]), 1
+        if isinstance(modes, dict) and key in modes:
+            row = modes[key]
+        else:
             try:
                 row = local_modes.challenge_initial(state, ids[0])
             except (KeyError, TypeError, ValueError, OverflowError) as exc:
@@ -450,7 +500,9 @@ def dispatch(cmd, save, body, codec, note_open, catalog):
     snapshot = state.get("local_snapshots", {})
     if cmd in (125, 231):
         rows = snapshot.get(key)
-        projected = rows is None or rows == []
+        live = ('weekday_training' in state or state.get('gm_weekday_all_open')) if cmd == 125 else (
+            extra_story.live_chapters(state))
+        projected = rows is None or rows == [] or live
         if projected:
             try:
                 rows = local_modes.weekday(state) if cmd == 125 else local_modes.story(state)
@@ -464,12 +516,11 @@ def dispatch(cmd, save, body, codec, note_open, catalog):
             if cmd == 125:
                 payload = entry_snapshots.weekday(rows, codec)
             else:
-                keys = snapshot.get('extra_story_chapter_keys')
+                keys = None if live else snapshot.get('extra_story_chapter_keys')
                 if keys is None:
                     keys = local_modes.story_keys(rows) if projected else []
                 if not isinstance(keys, list):
                     raise ValueError('invalid story chapter keys')
-                from modules29 import extra_story
                 payload = entry_snapshots.extra_story(rows, codec, keys) + extra_story.extra_data_suffix(state, codec)
         except (ValueError, TypeError) as exc:
             note_open(str(exc))

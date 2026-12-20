@@ -1,6 +1,6 @@
 """Equipment assignment for catalog-verified local inventory."""
 
-from modules29.resource_recovery import equipment_limit
+from math import ceil
 import json
 import time
 from functools import lru_cache
@@ -8,9 +8,7 @@ from pathlib import Path
 
 from modules29 import daily
 
-_GAL_TRIGGER_COOLDOWN_SEC = 25.0
-_GAL_TRIGGER_COOLDOWN: dict[int, float] = {}
-_GAL_TRIGGER_CURSOR: dict[int, int] = {}
+_GAL_TRIGGER_COOLDOWN_SEC = 25
 # TouchLevelData thresholds (touchExp: Lv1<900, Lv2<2730, Lv3<6720, Lv4<16800, Lv5>=16800)
 _GOODFEEL_LEVEL_GAINS = (
     (900, 100),
@@ -116,19 +114,25 @@ def _scalar(c, body, tags):
 def _mutate(save, response, c, fn):
     from copy import deepcopy
     with save.lock:
-        state = deepcopy(save.reload())
+        previous = save.reload()
+        state = deepcopy(previous)
         try:
             extra = fn(state)
         except (ValueError, StopIteration):
             return response, c.field(1, 1), 1
-        save.data = state
-        save.commit()
+        if state != previous:
+            save.data = state
+            try:
+                save.commit()
+            except Exception:
+                save.data = previous
+                raise
     return response, c.field(1, 0) + (extra or b''), 0
 
 
 def grow_avatar(save, body, c, catalog):
-    aid, mid, count = _scalar(c, body, (1, 2, 3))
     def update(state):
+        aid, mid, count = _scalar(c, body, (1, 2, 3))
         avatar = next(a for a in state['avatars'] if a['id'] == aid and a['star'])
         material = next(m for m in state['materials'] if m['id'] == mid)
         meta = _row(catalog, 'MaterialData', 'ID', mid)
@@ -142,7 +146,11 @@ def grow_avatar(save, body, c, catalog):
             raise ValueError('avatar capped')
         bonus = _row(catalog, 'MaterialAvatarExpBonusData', 'materialId', mid)
         field = {1:'biologyExpBonus',2:'psychoExpBonus',3:'mechanicExpBonus'}.get(ameta['attribute'])
-        gain = int(meta['characterExpProvide'] * count * (bonus[field] / 100 if bonus and field else 1))
+        room = sum(levels[i]['exp'] for i in range(level, cap + 1)) - exp
+        unit = meta['characterExpProvide'] * (bonus[field] if bonus and field else 100)
+        if unit <= 0 or room <= 0: raise ValueError('zero gain')
+        count = min(count, ceil(room * 100 / unit))
+        gain = int(unit * count / 100)
         if gain <= 0: raise ValueError('zero gain')
         exp += gain
         while level < cap and exp >= levels[level]['exp']:
@@ -155,8 +163,8 @@ def grow_avatar(save, body, c, catalog):
 
 
 def star_up(save, body, c, catalog):
-    aid, = _scalar(c, body, (1,))
     def update(state):
+        aid, = _scalar(c, body, (1,))
         avatar = next(a for a in state['avatars'] if a['id'] == aid)
         meta = _row(catalog, 'AvatarData', 'avatarID', aid)
         rows = {r['star']:r for r in catalog['growth']['records']['AvatarStarData'] if r['avatarID'] == aid}
@@ -177,14 +185,12 @@ def star_up(save, body, c, catalog):
             if info['avatar'] == aid:
                 record_acquisition(state, fragment, need)
                 break
-        avatar['fragment'] -= need; avatar['star'] = target
-        if not rank:
-            if len(state['weapons']) + len(state['stigmata']) >= equipment_limit(state):
-                raise ValueError('equipment limit')
-            uid = max((x['unique_id'] for k in ('weapons','stigmata') for x in state[k]), default=0)+1
-            if uid > 0xffffffff: raise ValueError('uid overflow')
-            state['weapons'].append({'id':meta['initialWeapon'],'unique_id':uid,'level':1,'exp':0})
-            avatar.update(level=1,exp=0,weapon_unique_id=uid)
+        avatar['fragment'] -= need
+        if rank:
+            avatar['star'] = target
+        else:
+            from modules29.onboarding import recruit
+            recruit(state, dict(avatar=aid, star=target, weapon=meta['initialWeapon']))
     return _mutate(save, 30, c, update)
 
 
@@ -197,14 +203,21 @@ def _equipment_args(body, c):
     if not 0 < uid <= 0xffffffff or not rows:
         raise ValueError('equipment request')
     costs = {}
+    weapons = {}
     for raw in rows:
         if not isinstance(raw, bytes):
             raise ValueError('ingredient')
-        ingredient_type, ident, amount = _scalar(c, raw, (1, 2, 3))
+        ingredient_type, ident = _scalar(c, raw, (1, 2))
+        amount = 1 if ingredient_type == 3 and 3 not in c.decode(raw) else _scalar(c, raw, (3,))[0]
+        if ingredient_type == 3:
+            if amount != 1 or ident in weapons or ident == uid:
+                raise ValueError('weapon ingredient')
+            weapons[ident] = raw
+            continue
         if ingredient_type != 1 or not 0 < ident <= 0xffffffff or not 0 < amount <= 0xffffffff:
             raise ValueError('ingredient')
         costs[ident] = costs.get(ident, 0) + amount
-    return kind, uid, costs
+    return kind, uid, costs, weapons
 
 
 def _check_training(state, kind, uid):
@@ -213,10 +226,50 @@ def _check_training(state, kind, uid):
         raise ValueError("equipment in training")
 
 
+def equipped_ids(state):
+    from modules29.extra_story import bound_equipment_ids
+    return bound_equipment_ids(state).union(
+        a.get(slot, 0) for a in state["avatars"] for slot in SLOTS.values())
+
+
+def removal_error(state, kind, item, equipped):
+    """Use the forge reason codes for all operations that consume an instance."""
+    from modules29.home_full import GRANDKEY_CATALOG
+    uid = item["unique_id"]
+    if uid in equipped:
+        return 5
+    if item.get("is_protected") or item.get("wait_select_rune_list"):
+        return 7
+    if kind == 3 and str(item["id"]) in GRANDKEY_CATALOG["weapon_to_main"]:
+        return 11
+    try:
+        _check_training(state, kind, uid)
+    except ValueError:
+        return 12
+    return 0
+
+
+def _check_saved_slots(state, uid, records):
+    # Evolution keeps the UID. Check the cost and type of the new form even
+    # when the wearer is temporarily using a different loadout.
+    from modules29.extra_story import saved_loadouts
+    for aid, slots in saved_loadouts(state):
+        if not isinstance(slots, list) or uid not in slots:
+            continue
+        if len(slots) != len(SLOTS):
+            raise ValueError("invalid saved loadout")
+        wearer = next(a.copy() for a in state["avatars"] if str(a["id"]) == str(aid))
+        wearer.update(zip(SLOTS.values(), slots))
+        if validate_slot(dict(state, avatars=[wearer]), wearer, slots.index(uid) + 1, uid, records):
+            raise ValueError("evolved equipment exceeds saved loadout requirements")
+
+
 def _grow_equipment(save, body, c, catalog, evolve):
     response = 38 if evolve else 32
     def update(state):
-        kind, uid, costs = _equipment_args(body, c)
+        kind, uid, costs, weapons = _equipment_args(body, c)
+        if weapons and (not evolve or kind != 3):
+            raise ValueError('unexpected weapon')
         if kind not in (3,4): raise ValueError('equipment kind')
         key, table = ('weapons','WeaponData') if kind == 3 else ('stigmata','StigmataData')
         _check_training(state, kind, uid)
@@ -229,28 +282,46 @@ def _grow_equipment(save, body, c, catalog, evolve):
         if any(mid not in stacks or stacks[mid]['num'] < n or not _row(catalog,'MaterialData','ID',mid) for mid,n in costs.items()): raise ValueError('materials')
         level = item['level']; exp = item.get('exp',0)
         if evolve:
+            if not meta['evoID']:
+                raise ValueError('already fully evolved')
             replacement = _row(catalog, table, 'ID', meta['evoID'])
             required = {}
             for spec in meta['evoMaterial']:
                 a,b = map(int,spec.split(':'))
                 if a and b: required[a] = required.get(a,0)+b
-            if not replacement or level != meta['maxLv'] or replacement['baseType'] != meta['baseType'] or not required or required != costs: raise ValueError('evolution')
+            supplied = costs.copy()
+            if weapons:
+                from modules29 import forge
+                raw = b''.join(c.field(1, entry) for entry in weapons.values())
+                try:
+                    consumed = forge.ingredients(state, raw, c)
+                except forge.Reject as exc:
+                    raise ValueError('invalid weapon') from exc
+                for (wid, _), amount in consumed.items():
+                    supplied[wid] = supplied.get(wid, 0) + amount
+            if not replacement or level != meta['maxLv'] or replacement['baseType'] != meta['baseType'] or not required or required != supplied: raise ValueError('evolution')
             if kind == 4 and replacement['setID'] != meta['setID']: raise ValueError('set')
             coin = levels[level]['weaponEvoCost' if kind == 3 else 'stigmataEvoCost']
             # Validate the proposed form in the copied transaction before charging.
             item.update(id=replacement['ID'], level=1, exp=0)
             records = catalog.get('records') or _slot_records()
+            _check_saved_slots(state, uid, records)
             for avatar in state['avatars']:
                 for slot, field in SLOTS.items():
                     if avatar.get(field, 0) == uid and validate_slot(state, avatar, slot, uid, records):
                         raise ValueError('evolved equipment exceeds slot requirements')
         else:
             gain = 0
+            room = sum(levels[i]['Type1'][meta['expType']] for i in range(level, meta['maxLv'])) - exp
             for mid,n in costs.items():
                 mat = _row(catalog,'MaterialData','ID',mid); bonus = _row(catalog,'MaterialExpBonusData','materialId',mid)
                 if mat['gearExpProvideBase'] <= 0:
                     raise ValueError('ingredient grants no equipment EXP')
-                gain += int(mat['gearExpProvideBase'] * n * (bonus['weaponExpBonus' if kind == 3 else 'stigmataExpBonus']/100 if bonus else 1))
+                field = 'weaponExpBonus' if kind == 3 else 'stigmataExpBonus'
+                unit = mat['gearExpProvideBase'] * (bonus[field] if bonus else 100)
+                if unit <= 0: raise ValueError('zero gain')
+                costs[mid] = min(n, ceil(max(0, room - gain) * 100 / unit))
+                gain += int(unit * costs[mid] / 100)
             if gain <= 0 or level >= meta['maxLv']: raise ValueError('no gain')
             coin = gain # inherited local compatibility policy, not proven 2.9 retail
         if state['main']['scoin'] < coin: raise ValueError('coins')
@@ -295,13 +366,12 @@ def disjoin_equipment(save, body, c, catalog):
             return b''.join(c.field(2, uid) for uid in ids)
         key,table = ('weapons','WeaponData') if kind == 3 else ('stigmata','StigmataData')
         items = {x['unique_id']:x for x in state[key]}
-        equipped = {a.get(slot,0) for a in state['avatars'] for slot in SLOTS.values()}
+        equipped = equipped_ids(state)
         outputs = {}; price = 0
         for uid in ids:
-            _check_training(state, kind, uid)
             item = items.get(uid)
             if item is None: raise ValueError('unknown equipment')
-            if uid in equipped or item.get('is_protected',False): raise ValueError('protected')
+            if removal_error(state, kind, item, equipped): raise ValueError('protected')
             meta = _row(catalog, table, 'ID', item['id'])
             if meta is None or meta['disjoinScoinCost'] < 0:
                 raise ValueError('missing recycle recipe')
@@ -358,10 +428,13 @@ def protect_equipment(save, body, c, catalog):
 
 
 def skill_up(save, body, c, catalog):
-    fields = c.decode(body)
-    aid, skill_id, sub_id = _scalar(c,body,(1,2,3))
-    bulk = fields.get(4,[0])[0] != 0
     def update(state):
+        from modules29 import awake
+        fields = c.decode(body)
+        aid, skill_id, sub_id = _scalar(c,body,(1,2,3))
+        if fields.get(4, [0]) not in ([0], [1]):
+            raise ValueError('bulk flag')
+        bulk = fields.get(4) == [1]
         avatar = next(a for a in state['avatars'] if a['id'] == aid and a['star'])
         meta = _row(catalog,'AvatarData','avatarID',aid)
         sub = _row(catalog,'AvatarSubSkillData','avatarSubSkillId',sub_id)
@@ -378,6 +451,7 @@ def skill_up(save, body, c, catalog):
         levels = {r['level']:r for r in catalog['growth']['records']['AvatarLevelData']}
         mats = {m['id']:m for m in state['materials']}
         gained = 0
+        limit = awake.cap(avatar, sub)
         while True:
             level = current['level'] if current else 0
             if artifact_sub and artifact_sub['skillId'] == 0:
@@ -386,13 +460,9 @@ def skill_up(save, body, c, catalog):
                     if gained: break
                     raise ValueError('artifact skill requirement')
             required = sub['unlockLv'] + sub['unlockLvAdd'] * level
-            if level >= sub['maxLv'] or avatar['level'] < required:
+            if level >= limit:
                 if gained: break
-                raise ValueError('skill level requirement')
-            star = sub['unlockStar'] if level == 0 else next((r['starNeed'] for r in sub['upLevelStarNeedList'] if r['level'] == level + 1),0)
-            if avatar['star'] < star:
-                if gained: break
-                raise ValueError('skill star requirement')
+                raise ValueError('skill level or star requirement')
             if level == 0:
                 coin,points,parts = sub['unlockScoin'],sub['unlockPoint'],sub['unlockItemList']
             else:
@@ -401,6 +471,8 @@ def skill_up(save, body, c, catalog):
                 coin = sum(levels[i]['subSkillScoin'] for i in range(low,high+1) if i in levels)
                 points = sub['preLvPoint']
                 match = next((r for r in catalog['growth']['records']['AvatarSubSkillLevelDataV2'] if r['ItemType']==sub['itemType'] and r['SkillLevel']==level+1),None)
+                if sub['itemType'] and not match:
+                    raise ValueError('missing skill cost')
                 parts = match['ItemList'] if match else []
             # Tips_Dorm_AvatarSP: exhaust this avatar's training SP first.
             trained = min(points, max(0, avatar.get('dorm_skill_point', 0)))
@@ -444,7 +516,7 @@ def sell_equipment(save, body, c, catalog):
         rows = c.decode(fields[1][0]).get(1, [])
         if not rows or len(rows)>100: raise ValueError('sale batch')
         selected=[]; seen=set(); price=0
-        equipped={a.get(slot,0) for a in state['avatars'] for slot in SLOTS.values()}
+        equipped = equipped_ids(state)
         inventories={3:{i['unique_id']:i for i in state['weapons']},4:{i['unique_id']:i for i in state['stigmata']}}
         f32=lambda x: struct.unpack('<f',struct.pack('<f',x))[0]
         for raw in rows:
@@ -455,9 +527,8 @@ def sell_equipment(save, body, c, catalog):
             if (kind not in (3, 4) or not isinstance(uid, int) or not 0 < uid <= 0xffffffff
                     or uid in seen or desc.get(3, [1]) not in ([0], [1])):
                 raise ValueError('sale item')
-            _check_training(state, kind, uid)
             seen.add(uid); item=inventories[kind].get(uid)
-            if not item or uid in equipped or item.get('is_protected',False): raise ValueError('protected or equipped')
+            if not item or removal_error(state, kind, item, equipped): raise ValueError('protected or equipped')
             table='WeaponData' if kind==3 else 'StigmataData'; meta=_row(catalog,table,'ID',item['id'])
             if meta is None: raise ValueError('missing equipment sale metadata')
             level=item['level']
@@ -471,6 +542,9 @@ def sell_equipment(save, body, c, catalog):
         for kind,key in ((3,'weapons'),(4,'stigmata')):
             sold={uid for typ,uid in selected if typ==kind}
             state[key]=[i for i in state[key] if i['unique_id'] not in sold]
+            if kind == 4:
+                for uid in sold:
+                    state.get('stigmata_affixes', {}).pop(str(uid), None)
         return c.field(2,price)
     return _mutate(save,34,c,update)
 
@@ -489,6 +563,7 @@ def add_goodfeel(save, body, c, catalog):
         avatar = next((a for a in state['avatars'] if a['id'] == aid and a.get('star', 0)), None)
         if not aid or avatar is None or amount < 0:
             raise ValueError('goodfeel target or amount')
+        daily.roll_goodfeel(state)
         avatar['touch_goodfeel'] = min(0xffffffff, avatar.get('touch_goodfeel', 0) + amount)
         avatar['today_has_add_goodfeel'] = min(0xffffffff, avatar.get('today_has_add_goodfeel', 0) + amount)
         avatar.setdefault('stage_goodfeel', 0)
@@ -507,23 +582,28 @@ def gal_trigger(save, body, c, catalog):
     """Select a client-provided GalInteract bubble event candidate (913 -> 914)."""
     fields = c.decode(body)
     aid = fields.get(1, [0])[0]
-    if not isinstance(aid, int) or aid > 0xffffffff:
-        raise ValueError('invalid GetGalInteractTriggerEventReq')
-    candidates = c.numeric_list(fields, 2)
+    if fields.get(1) != [aid] or not isinstance(aid, int) or aid > 0xffffffff:
+        return 914, c.field(1, 1), 1
+    try:
+        candidates = c.numeric_list(fields, 2)
+    except ValueError:
+        return 914, c.field(1, 1), 1
     if any(v > 0xffffffff for v in candidates):
-        raise ValueError('gal trigger uint32 overflow')
-    state = save.reload()
-    owned = any(a.get('id') == aid and a.get('star', 0) for a in state.get('avatars', []))
+        return 914, c.field(1, 1), 1
     matched = [v for v in candidates if v and v // 10000 == aid]
     if not matched:
         matched = [v for v in candidates if v]
-    if not owned or not matched:
-        return 914, c.field(1, 1), 1
-    if time.monotonic() < _GAL_TRIGGER_COOLDOWN.get(aid, 0.0):
-        return 914, c.field(1, 0) + c.field(2, 0) + c.field(3, aid), 0
-    idx = _GAL_TRIGGER_CURSOR.get(aid, 0) % len(matched)
-    _GAL_TRIGGER_CURSOR[aid] = idx + 1
-    return 914, c.field(1, 0) + c.field(2, matched[idx]) + c.field(3, aid), 0
+    def choose(state):
+        if not matched or not any(a["id"] == aid and a.get("star") for a in state["avatars"]):
+            raise ValueError('invalid event')
+        entry = state.setdefault('gal_triggers', {}).setdefault(str(aid), {})
+        if time.time() < entry.get('next_at', 0):
+            return c.field(2, 0) + c.field(3, aid)
+        if entry.get('pending') not in matched:
+            idx = entry.get('cursor', 0) % len(matched)
+            entry.update(cursor=idx + 1, pending=matched[idx])
+        return c.field(2, entry['pending']) + c.field(3, aid)
+    return _mutate(save, 914, c, choose)
 
 
 def take_gal_trigger(save, body, c, catalog):
@@ -531,16 +611,21 @@ def take_gal_trigger(save, body, c, catalog):
     fields = c.decode(body)
     aid = fields.get(1, [0])[0]
     event_id = fields.get(2, [0])[0]
-    if not isinstance(aid, int) or not isinstance(event_id, int):
-        raise ValueError('invalid TakeGalInteractTriggerEventReq')
+    if (not isinstance(aid, int) or not isinstance(event_id, int)
+            or fields.get(1) != [aid] or fields.get(2) != [event_id]):
+        return 916, c.field(1, 1), 1
     def update(state):
         avatar = next((a for a in state['avatars'] if a['id'] == aid and a.get('star', 0)), None)
-        if not aid or avatar is None:
+        entry = state.get('gal_triggers', {}).get(str(aid), {})
+        if (not aid or avatar is None or not event_id or entry.get('pending') != event_id
+                or time.time() < entry.get('next_at', 0)):
             raise ValueError('gal trigger avatar')
+        daily.roll_goodfeel(state)
         gain = _bubble_goodfeel_gain(avatar)
         avatar['touch_goodfeel'] = min(0xffffffff, avatar.get('touch_goodfeel', 0) + gain)
         avatar['today_has_add_goodfeel'] = min(0xffffffff, avatar.get('today_has_add_goodfeel', 0) + gain)
         avatar.setdefault('stage_goodfeel', 0)
-        _GAL_TRIGGER_COOLDOWN[aid] = time.monotonic() + _GAL_TRIGGER_COOLDOWN_SEC
+        entry.pop('pending')
+        entry['next_at'] = time.time() + _GAL_TRIGGER_COOLDOWN_SEC
         return c.field(2, aid) + c.field(3, event_id)
     return _mutate(save, 916, c, update)

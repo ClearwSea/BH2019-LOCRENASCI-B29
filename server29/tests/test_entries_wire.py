@@ -295,7 +295,9 @@ class LocalModeProjectionTests(unittest.TestCase):
         self.assertEqual(state, before)
         state['local_snapshots']['extra_story_challenge_modes'] = {'112': {'choose_difficulty': 1}}
         self.assertEqual(c.decode(init_compat.dispatch(602, save, c.field(1, 112), c, lambda _: None, {})[1])[2], [1])
-        self.assertEqual(init_compat.dispatch(602, save, c.field(1, 102), c, lambda _: None, {})[2], 1)
+        # A partial archive only describes its own chapter.
+        rsp, body, rc = init_compat.dispatch(602, save, c.field(1, 102), c, lambda _: None, {})
+        self.assertEqual((rsp, rc, c.decode(body)), (603, 0, {1: [0], 2: [0], 3: [0], 5: [102]}))
         state['local_snapshots'] = {}
         state['extra_story_challenge_runtime'] = {'112': {}}
         self.assertEqual(init_compat.dispatch(602, save, c.field(1, 112), c, lambda _: None, {})[2], 1)

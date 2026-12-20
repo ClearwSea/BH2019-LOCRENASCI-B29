@@ -22,6 +22,11 @@ CABIN_TECH_NODES = {
     (row['Cabin'], row['X'], row['Y']): row for row in HOME_RULES['tech_nodes']
 }
 COLLECT_CABIN = '3'
+CABIN_CAPS = {
+    str(kind): max(row['max_level'] for key, row in HOME_RULES['extend_grades'].items()
+                   if key.startswith(f'{kind}:'))
+    for kind in DATA['cabin_types']
+}
 _DEFAULT_SURFACES = ((140015, 0, 0, 0, 0), (140013, 0, 0, 0, 0), (140016, 0, 0, 0, 0))
 
 
@@ -41,11 +46,19 @@ def seed_dorm_starter(dorm):
 
 
 def _ensure_dorm_starter(save):
+    from modules29.home_full import recover_training
     with save.lock:
-        state = save.reload()
+        state = deepcopy(save.reload())
+        now = int(time.time())
+        recovered = recover_training(state, now)
+        dorm = state.setdefault('dormitory', {})
+        if 'power' in dorm:
+            power, next_at, _ = dorm_power(dorm, now)
+            if power != dorm['power'] or next_at != dorm.get('power_recover_time', 0):
+                dorm.update(power=power, power_recover_time=next_at)
+                recovered = True
         if state.get('dormitory', {}).get('starter_seeded'):
-            return state
-        state = deepcopy(state)
+            return replace_state(save, state) if recovered else state
         seed_dorm_starter(state.setdefault('dormitory', {}))
         return replace_state(save, state)
 
@@ -194,7 +207,9 @@ def level_up_cabin(save, body, codec, catalog):
         cur_lv = int(island_state.get('cabin_levels', {}).get(key, 1))
         next_lv = cur_lv + 1
         lvl_cfg = DORM_CATALOG.get('cabin_levels', {}).get(f'{cabin_type}:{next_lv}')
-        if lvl_cfg is None:
+        # Six training cabins have dormant 21-25 rows but no fifth grade.
+        # A terminal level must not ask the client to buy another extension.
+        if lvl_cfg is None or next_lv > CABIN_CAPS[key]:
             return failure
         grade = int(island_state.get('cabin_extends', {}).get(key, 1))
         grade_cfg = HOME_RULES['extend_grades'].get(f'{key}:{grade}')
@@ -471,7 +486,7 @@ def collect(save, body, codec, catalog):
             return failure
         now = int(time.time())
         units, tick_at, _ = _collect_progress(state, now)
-        amount, remainder = divmod(units, 3600)
+        amount = units // 3600
         if not amount:
             return failure
         try:
@@ -479,7 +494,9 @@ def collect(save, body, codec, catalog):
             amount = codec.decode(payout).get(2, [0])[0]
         except ValueError:
             return failure
-        island.update(collect_started_at=tick_at, collect_saved_units=remainder)
+        if not amount:
+            return failure
+        island.update(collect_started_at=tick_at, collect_saved_units=units - amount * 3600)
         from modules29 import daily
         daily.record_action(state, 181)
         from modules29 import story_missions
@@ -489,24 +506,16 @@ def collect(save, body, codec, catalog):
 
 
 def guide_reward(save, body, codec, catalog):
-    """Claim the first Island tutorial's table-backed reward once."""
-    guide = DATA['guide']
+    from modules29.onboarding import pay
     failure = 186, codec.field(1, 1), 1
-    if codec.decode(body) != {1: [guide['id']]}:
+    request = codec.decode(body)
+    if set(request) != {1} or len(request[1]) != 1 or type(request[1][0]) is not int:
         return failure
     with save.lock:
         state = deepcopy(save.reload())
-        claimed = state.setdefault('guide_reward_claimed', [])
-        if guide['id'] in claimed:
-            return failure
-        reward = {'scoin': guide['scoin'], 'items': [{
-            'kind': 'material', 'id': guide['material_id'], 'count': guide['material_count'],
-        }]}
         try:
-            wire_reward = grant_earned(state, reward, catalog, codec)
+            wire_reward = pay(state, request[1][0], codec, catalog)
         except ValueError:
             return failure
-        claimed.append(guide['id'])
         replace_state(save, state)
     return 186, codec.field(1, 0) + codec.field(2, wire_reward), 0
-

@@ -18,14 +18,34 @@ ACTIONS = {14:84, 18:85, 31:15, 35:12, 50:13, 58:14, 175:53, 181:52, 203:83}
 def business_date(now=None):
     return (datetime.fromtimestamp(time.time() if now is None else now, timezone(timedelta(hours=8)))-timedelta(hours=4)).date()
 
+def roll_goodfeel(state, now=None):
+    day = business_date(now).isoformat()
+    previous = state.get('goodfeel_day') or state.get('daily_runtime', {}).get('day')
+    if previous and previous < day:
+        for avatar in state.get('avatars', ()):
+            if avatar.get('today_has_add_goodfeel'):
+                avatar['today_has_add_goodfeel'] = 0
+    state['goodfeel_day'] = max(previous or day, day)
+
+
 def runtime(state, now=None):
     if now is None:
         now = time.time()
-    day=business_date(now); week=day-timedelta(days=day.weekday())
+    roll_goodfeel(state, now)
+    day=business_date(now)
     rt=state.setdefault('daily_runtime',{})
-    if rt.get('day','') > day.isoformat(): raise ValueError('business clock moved backwards')
+    # Freeze at the last observed business date until wall time catches up.
+    # Never reopen prior claim windows or disconnect a client during a read.
+    if rt.get('day', '') > day.isoformat():
+        day = datetime.fromisoformat(rt['day']).date()
+    week=day-timedelta(days=day.weekday())
     if rt.get('week') != week.isoformat(): rt.update(week=week.isoformat(),weekly_points=0,weekly_claims=[])
     if rt.get('day') != day.isoformat(): rt.update(day=day.isoformat(),progress={},claims=[],daily_points=0,daily_claims=[])
+    rt.setdefault('progress', {})
+    for k in ('claims', 'daily_claims', 'weekly_claims'):
+        rt.setdefault(k, [])
+    for k in ('daily_points', 'weekly_points'):
+        rt.setdefault(k, 0)
     # A snapshot may be read on a copy. Progress and its receipt always
     # travel together, including when the first committed action is a claim.
     for job in state.get('island', {}).get('ventures', ()):
@@ -82,7 +102,7 @@ def record_victory(state, active, row, stamina, main_story):
 def snapshot_fields(state,c):
     now = time.time()
     rt=runtime(state, now); result=c.field(3,rt['daily_points'])+c.field(5,rt['weekly_points'])
-    day = business_date(now)
+    day = datetime.fromisoformat(rt['day']).date()
     start = int(datetime(day.year, day.month, day.day, 4,
                          tzinfo=timezone(timedelta(hours=8))).timestamp())
     for i in rt['daily_claims']: result+=c.field(4,i)
@@ -108,27 +128,25 @@ def reward_spec(row):
     return spec
 
 def claim_mission(save,body,c,catalog,mid):
-    from modules29.missions_mail import grant_earned
     fail=lambda:(115,c.field(1,3)+c.field(3,mid),3)
     with save.lock:
         state=deepcopy(save.reload()); rt=runtime(state); row=MISSIONS[mid]
         if mid in rt['claims'] or rt['progress'].get(str(mid),0)<row['totalProgress']: return fail()
         reward=REWARDS[row['rewardId']]
-        try: wire=grant_earned(state,reward_spec(reward),catalog,c)
+        try: wire=apply_timed_reward(state,reward_spec(reward),catalog,c)
         except ValueError: return fail()
         points=reward['RewardDutyPoint'];rt['daily_points']+=points;rt['weekly_points']+=points;rt['claims'].append(mid)
         presets_gm.replace_state(save,state)
         return 115,c.field(1,0)+c.field(2,wire)+c.field(3,mid),0
 
 def duty_claim(save,body,c,catalog):
-    from modules29.missions_mail import grant_earned
     req=c.decode(body); kind=req.get(1,[0])[0]; ident=req.get(2,[0])[0]
     fail=lambda:(289,c.field(1,1)+c.field(2,kind)+c.field(3,ident),1)
     if set(req)!={1,2} or any(len(req[t])!=1 or type(req[t][0]) is not int for t in (1,2)) or (kind,ident) not in DUTY:return fail()
     with save.lock:
         state=deepcopy(save.reload());rt=runtime(state);config=DUTY[kind,ident]; prefix='daily' if kind==1 else 'weekly'
         if ident in rt[prefix+'_claims'] or rt[prefix+'_points']<config['needDuty'] or state['main']['level']<config['unlockLv']:return fail()
-        try: wire=grant_earned(state,reward_spec(REWARDS[config['rewardId']]),catalog,c)
+        try: wire=apply_timed_reward(state,reward_spec(REWARDS[config['rewardId']]),catalog,c)
         except ValueError:return fail()
         rt[prefix+'_claims'].append(ident);presets_gm.replace_state(save,state)
         return 289,c.field(1,0)+c.field(2,kind)+c.field(3,ident)+c.field(4,wire),0
@@ -141,7 +159,7 @@ def _merge_reward_specs(specs):
     items = []
     stackable = {}
     for spec in specs:
-        for key in ('exp', 'scoin', 'hcoin', 'stamina', 'friends_point'):
+        for key in ('exp', 'scoin', 'hcoin', 'stamina', 'friends_point', 'skill_point'):
             val = spec.get(key, 0)
             if val:
                 merged[key] = merged.get(key, 0) + val
@@ -158,6 +176,15 @@ def _merge_reward_specs(specs):
     if items:
         merged['items'] = items
     return merged
+
+
+def apply_timed_reward(state, reward, catalog, c):
+    """Daily and weekly eligibility expires. Keep overflow outside the resettable counters."""
+    from modules29.missions_mail import grant_reward_with_capacity
+    wire, pending = grant_reward_with_capacity(state, reward, catalog, c)
+    if pending:
+        state['mission_pending'] = _merge_reward_specs((state.get('mission_pending', {}), pending))
+    return wire
 
 
 def apply_signin_reward(state, reward, catalog, c):

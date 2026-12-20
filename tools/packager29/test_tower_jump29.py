@@ -91,4 +91,17 @@ class TowerGuard(unittest.TestCase):
             distance[d]=27
             step(c)
             assert(enabled[c] and enabled[d] and step(c,312)==2 and #calls==4)
+            step(c)
+            local action = LevelDesign.TriggerJumpAction
+            function LevelDesign:TriggerJumpAction() error('interrupted jump') end
+            assert(step(c,113)==2 and not enabled[c] and not enabled[d])
+            step(c)
+            assert(enabled[c] and enabled[d] and #calls==4)
+            LevelDesign.TriggerJumpAction = action
+            assert(step(d,113)==2 and #calls==5)
+            local measure = LevelDesign.GetLocalAvatarDistanceToSpawnPoint
+            function LevelDesign:GetLocalAvatarDistanceToSpawnPoint() error('lost target') end
+            step(d)
+            LevelDesign.GetLocalAvatarDistanceToSpawnPoint = measure
+            assert(enabled[c] and enabled[d] and step(c,312)==2 and #calls==6)
         """)

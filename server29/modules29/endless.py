@@ -8,7 +8,7 @@ from pathlib import Path
 import time
 
 from modules29 import abyss_rivals as rivals, abyss_rules as rules, abyss_war as war
-from modules29 import local_modes, missions_mail
+from modules29 import daily, local_modes, missions_mail
 
 _FIXTURES = Path(__file__).resolve().parent.parent / 'fixtures'
 CATALOG = json.loads((_FIXTURES / 'endless_catalog.json').read_text(encoding='utf8'))
@@ -44,7 +44,7 @@ def _grant_catalog_reward(state, reward, catalog, codec):
         for item in reward.get('items', [])
     ]
     # RewardData contains items in field 7. Reward IDs belong to the outer response.
-    return missions_mail.grant_earned(state, converted, catalog, codec)
+    return daily.apply_timed_reward(state, converted, catalog, codec)
 
 
 def _player_group_for_level(level: int):
@@ -117,16 +117,29 @@ def settle_season(state, rt, group, groups, default, mode, opponents):
     return target
 
 
+def season_time(state, now):
+    """Use the same observed clock for both ladders and for the entry gate."""
+    for key in ('endless_runtime', 'ow_endless_runtime'):
+        now = rivals.effective_time(state.get(key, {}), now)
+    return now
+
+
 def _ensure_runtime(state: dict, now: int | None = None):
     now = int(time.time()) if now is None else int(now)
     level = int(state['main']['level'])
     default_group = _default_group_for_level(level)
     if default_group is None:
         return None, None, now
-    now = rivals.effective_time(state.get('endless_runtime', {}), now)
+    now = season_time(state, now)
     begin, end = _period_window(now)
     rt = state.setdefault('endless_runtime', {})
     if rt.get('begin') != begin or rt.get('end') != end:
+        # A reservation request may be the only action in an entire period.
+        # Close an existing Sea ledger while its original choice is still known.
+        sea = state.get('ow_endless_runtime', {})
+        if sea.get('begin') and sea['begin'] < begin:
+            from modules29 import ow_endless
+            ow_endless._ensure_runtime(state, now)
         # 1268 is the NEXT period reservation, never the current entry.
         if rt.get('begin'):
             rt['previous_mode'] = rt.get('current_mode') or rt.get('last_mode') or rt.get('select_type', 1)
@@ -339,10 +352,27 @@ def _encode_self_brief(state: dict, codec) -> bytes:
     return brief
 
 
+def period_changed(state, advertised=None):
+    """Detect stale boards before a read can select the next period implicitly."""
+    if _default_group_for_level(state['main']['level']) is None:
+        return False
+    begin, _ = _period_window(season_time(state, int(time.time())))
+    return bool((advertised and advertised != begin) or any(
+        state.get(key, {}).get('begin') not in (None, 0, begin)
+        for key in ('endless_runtime', 'ow_endless_runtime')))
+
+
 def enter(save, mode, codec, catalog, *, preview=False):
     """Only a standalone ranking request consumes the choice, never the paired preview."""
     from modules29 import ow_endless
     with save.lock:
+        # Direct callers may reach the stale board before any 1264 or heartbeat.
+        # Commit both ledgers even if the reserved mode rejects this old request.
+        if period_changed(save.reload()):
+            if status(save, b'', codec, catalog)[2]:
+                return (140 if mode == 1 else 1252), codec.field(1, 1), 1
+            if not save.data['endless_runtime'].get('current_mode'):
+                preview = True
         state = deepcopy(save.reload())
         rt, _, now = _ensure_runtime(state)
         if rt is None:
@@ -380,7 +410,7 @@ def denied(state, cmd, body, codec):
     else:
         return False
     rt = state.get('endless_runtime', {})
-    begin, _ = _period_window(int(time.time()))
+    begin, _ = _period_window(season_time(state, int(time.time())))
     if rt.get('begin') != begin:
         current = rt.get('reserved_mode', 0) if rt.get('end') == begin else 0
     else:
@@ -392,7 +422,12 @@ def denied(state, cmd, body, codec):
 
 def _pay_pending(state, rt, ow_rt, codec, catalog):
     from modules29 import ow_endless
-    for period, (side, rid) in list(state.get('abyss_payouts', {}).items()):
+    pending = state.get('abyss_payouts', {})
+    for period in sorted(pending, key=int):
+        side, rid = pending[period]
+        if int(period) <= state.get('abyss_paid_period', 0):
+            del pending[period]
+            continue
         target = rt if side == 1 else ow_rt
         reward = REWARDS.get(str(rid)) or ow_endless.REWARDS.get(str(rid))
         if reward is None:
@@ -418,7 +453,7 @@ def _pay_pending(state, rt, ow_rt, codec, catalog):
         if str(record.get('begin_time')) == period:
             record['delivery'] = wire.hex()
         state['abyss_paid_period'] = int(period)
-        del state['abyss_payouts'][period]
+        del pending[period]
     return True
 
 
@@ -462,8 +497,8 @@ def select_type(save, body, codec, catalog):
     """SelectEndlessTypeReq (1268) -> SelectEndlessTypeRsp (1269)."""
     from modules29 import ow_endless
     req = codec.decode(body)
-    chosen = int(req.get(1, [1])[0]) if 1 in req and req[1] else 1
-    if chosen not in (1, 2):
+    chosen = req.get(1, [0])[0]
+    if req.get(1) != [chosen] or chosen not in (1, 2):
         return 1269, codec.field(1, 1), 1
     with save.lock:
         state = deepcopy(save.reload())
@@ -923,6 +958,8 @@ def gm_apply(state: dict, option: str, value) -> None:
     elif option == 'endless_heal':
         rt['hp'] = []
     elif option == 'endless_reset':
+        if _in_battle(state, rt):
+            raise ValueError('请先退出深渊战斗')
         rt.update(bombs=[], wars=[], traps={}, effects=[], hidden_until=0, bots=[])
         rt.pop('best_seconds', None)
         rt['progress'] = 0

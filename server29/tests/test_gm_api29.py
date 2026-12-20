@@ -219,12 +219,13 @@ class GMTests(unittest.TestCase):
   self.assertEqual(Path(r['backup']).read_bytes(),before)
   starter=json.loads(self.path.read_text(encoding='utf8')); self.assertEqual(starter['main']['level'],1)
   self.assertEqual(starter['finished_guides'],[]); self.assertEqual((starter['uid'],starter['token']),(old['uid'],old['token']))
- def test_legacy_reset_keeps_fixture(self):
+ def test_legacy_reset_matches_first_login(self):
   before=self.path.read_bytes();q=Request('http://127.0.0.1:%d/gm/preset/reset'%self.gm.server_port,data=b'{}',headers={'Content-Type':'application/json','Authorization':'Bearer test-token'})
   with urlopen(q,timeout=10) as r: reset=json.load(r)
   template=json.loads((ROOT/'fixtures/save_v29.json').read_text(encoding='utf8'));template['uid']=reset['uid'];template['token']=reset['token']
-  template['main'].update(auto_equipment_limit=525,equipment_size_limit=525)
-  self.assertEqual(reset,template);self.assertEqual(reset['main']['level'],2)
+  template['main'].update(auto_equipment_limit=500,equipment_size_limit=500,level=1,stamina=80,friends_point=0)
+  template.update(finished_guides=[],client_reports=[])
+  self.assertEqual(reset,template);self.assertEqual(reset['main']['level'],1)
   self.assertEqual(next((self.path.parent/'backups').glob('*.bak')).read_bytes(),before)
 
  def test_shop_all_weapon_classes_and_purchase(self):

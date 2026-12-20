@@ -274,7 +274,17 @@ class EditorAPI:
         active=runtime.get('active')
         if active is not None:
             if not isinstance(active,dict) or not {'stage_id','avatar_ids','sign_key','fingerprint','begin_response'} <= active.keys(): raise ValueError('invalid active stage')
-            if self.editor_catalog and active['stage_id'] not in self.stage_rows: raise ValueError('unknown active stage')
+            if active.get('kind') == 'battle_lab29':
+                from modules29 import battle_lab29
+                if (active['stage_id'] != battle_lab29.STAGE_ID or not isinstance(active.get('token'), str)
+                        or not active['token'] or not isinstance(active['avatar_ids'], list)
+                        or not 1 <= len(active['avatar_ids']) <= 3
+                        or any(type(aid) is not int for aid in active['avatar_ids'])
+                        or len(set(active['avatar_ids'])) != len(active['avatar_ids'])):
+                    raise ValueError('invalid training session')
+                number(active.get('revision'), 1)
+            elif self.editor_catalog and active['stage_id'] not in self.stage_rows:
+                raise ValueError('unknown active stage')
             if not isinstance(active['avatar_ids'],list) or any(aid not in avatar_ids for aid in active['avatar_ids']): raise ValueError('invalid active avatars')
             if any(not isinstance(active[k],str) for k in ('sign_key','fingerprint','begin_response')): raise ValueError('invalid active state')
         dorm=state.get('dormitory',{})
@@ -324,7 +334,7 @@ class EditorAPI:
                 staged.replace(backup)
             finally:
                 staged.unlink(missing_ok=True)
-            if state == previous:
+            if state == previous and state == json.loads(backup.read_bytes()):
                 return str(backup), previous
             self.save.data=deepcopy(state)
             try: self.save.commit()
@@ -383,9 +393,13 @@ class EditorAPI:
                 uid=number(op.get('unique_id',op.get('uid')),1)
                 if uid not in inventory: raise ValueError('unknown equipment')
                 key,item=inventory[uid]
+                from modules29 import avatar_equip
+                item_kind = 3 if key == 'weapons' else 4
                 if name=='equipment_delete':
-                    if item.get('is_protected') or any(a.get(f,0)==uid for a in state['avatars'] for f in SLOTS.values()): raise ValueError('equipped or protected')
+                    if avatar_equip.removal_error(state, item_kind, item, avatar_equip.equipped_ids(state)):
+                        raise ValueError('equipped or protected')
                     state[key].remove(item); state.get('stigmata_affixes',{}).pop(str(uid),None); return
+                avatar_equip._check_training(state, item_kind, uid)
             table='WeaponData' if key=='weapons' else 'StigmataData'
             identity=op.get('id',item.get('id'))
             if name=='equipment_add' and op.get('maxed',False):
@@ -406,6 +420,8 @@ class EditorAPI:
                 if roots.get(str(old))!=roots.get(str(identity)) or roots.get(str(old)) is None: raise ValueError('different evolution chain')
                 # Affixes, pending rolls and legacy recycle data belong to the UID.
             item.update(id=identity,level=level,exp=exp,is_protected=protected)
+            if old is not None and old != identity:
+                avatar_equip._check_saved_slots(state, uid, avatar_equip._slot_records())
         elif name in ('equipment_equip','equipment_exchange'):
             def avatar(aid):
                 return next((a for a in state['avatars'] if a['id']==aid and a.get('star')),None)
@@ -507,13 +523,26 @@ class EditorAPI:
                 state[target].append({'id':identity,'unique_id':uid,'level':1 if quality=='initial' else itemmeta['maxLv'],'exp':0})
                 avatar[SLOTS[index]]=uid
         elif name=='cabin':
+            from modules29 import home
+            import time
             kind=number(op.get('cabin_type'),1); level=number(op.get('level'),1)
-            if op.get('extend_grade',1)!=1: raise ValueError('2.9 cabin extension not supported')
+            if number(op.get('extend_grade',1),1)!=1: raise ValueError('2.9 cabin extension not supported')
             if not self.editor_catalog: raise ValueError('missing cabin metadata')
             meta=next((r for r in self.editor_catalog['cabins'] if r['cabinType']==kind and r['level']==level),None)
             if not meta or (level>1 and main['level']<meta['playerLevelNeed']): raise ValueError('invalid cabin level')
             island=state.setdefault('island',{})
             if str(kind) in island.get('cabin_upgrades',{}): raise ValueError('cabin upgrade in progress')
+            if level > home.CABIN_CAPS.get(str(kind), 0):
+                raise ValueError('cabin extension limit')
+            if str(kind) == home.COLLECT_CABIN:
+                home.settle_collect_progress(state, int(time.time()))
+            # Keep the existing grade on a downgrade. When setting a higher
+            # level, supply the minimum matching grade to the actual game.
+            grades = island.setdefault('cabin_extends', {})
+            grade = grades.get(str(kind), 1)
+            while level > home.HOME_RULES['extend_grades'][f'{kind}:{grade}']['max_level']:
+                grade += 1
+            grades[str(kind)] = grade
             island.setdefault('cabin_levels',{})[str(kind)]=level
         elif name=='story_unlock':
             identity=number(op.get('stage_id'),1)
@@ -529,7 +558,11 @@ class EditorAPI:
                 if not row: raise ValueError('missing prerequisite metadata')
                 if main['level']<row['unlockPlayerLevel']: raise ValueError('stage player level')
                 visiting.add(sid)
-                for previous in row['preLevelID']:
+                prerequisites = list(row['preLevelID'])
+                if row.get('type') == 1:
+                    from modules29.battle_stage import MODE_GATES
+                    prerequisites.extend(MODE_GATES.get(row['difficulty'], ()))
+                for previous in dict.fromkeys(prerequisites):
                     if previous:
                         unlock(previous)
                         staged[previous]['progress']=self.stage_rows[previous]['maxProgress']
@@ -575,7 +608,8 @@ class EditorAPI:
             self._sync_progress(state)
         elif name=='costume':
             did=op.get('dress_id',op.get('equip')); meta=self.rows['DressData'].get(did)
-            if did==0 and 'equip' in op: meta=None
+            if type(did) is not int: raise ValueError('invalid costume')
+            if did==0 and 'equip' in op and 'avatar_id' in op: meta=None
             elif not meta or meta['dressType']!=1: raise ValueError('invalid costume')
             if 'avatar_id' in op:
                 a=next((x for x in state['avatars'] if x['id']==op['avatar_id'] and x.get('star')),None)
@@ -603,20 +637,12 @@ class EditorAPI:
             state=self._snapshot(); self.base=revision(state)
             return {'account':wire(state),'catalog':deepcopy(self.ui_catalog)}
         if action=='create':
+            from save29 import fresh_account
             kind=payload.get('kind'); uid=number(payload.get('uid'),1)
             if kind not in ('starter','starter_first_login','full_level'): raise ValueError('unknown template')
             current=self._snapshot()
-            state=json.loads((BASE/'fixtures'/'save_v29.json').read_text(encoding='utf8'))
+            state=fresh_account()
             state['uid']=uid; state['token']=current['token']
-            state['main'].update(
-                nickname='免费版本禁止倒卖',
-                self_desc='开源免费版本，仅供学习与技术交流，禁止倒卖，版权归米哈游所有',
-                level=1,exp=0,friends_point=0,skill_point=0,skill_point_limit=50,equipment_size_limit=500,auto_equipment_limit=500,
-                stamina_recover_config_time=360,skill_point_recover_config_time=360,
-            )
-            if kind in ('starter', 'starter_first_login'):
-                state['main']['stamina']=80
-                state['finished_guides']=[]
             if kind=='full_level':
                 from modules29.presets_gm import apply_full_preset
                 import threading

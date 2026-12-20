@@ -48,7 +48,7 @@ The [universal Windows builder](https://github.com/ClearwSea/BH-LOCRENASCI-Build
 > - **AI / LLM / Agent** — Read the [universal guide](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/blob/main/docs/agent-guide.en.md) ([中文](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/blob/main/docs/agent-guide.md)) and [B29 guide](docs/agent-guide.en.md) ([中文](docs/agent-guide.md)) first. Confirm the target version and available inputs with the user.
 > - This project uses **VIBECODING**. See the device list below for test coverage. Some modes are still under development.
 > - The repository may lag behind ongoing development. You are welcome to fork and extend it.
-> - [Report issues](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/issues) with the full launcher version (e.g. `B29-V0.2.0`), device model or emulator version, Android version, reproduction steps and screenshots with personal information removed.
+> - [Report issues](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/issues) with the full launcher version (e.g. `B29-V0.3.0`), device model or emulator version, Android version, reproduction steps and screenshots with personal information removed.
 
 ## ✨ Features
 
@@ -68,7 +68,7 @@ The [universal Windows builder](https://github.com/ClearwSea/BH-LOCRENASCI-Build
 > [!CAUTION]
 > **Assets and licensing**
 >
-> Supply the original clients and game resources separately. Official tables, native libraries and media come from external inputs. The separate `BH2019-LOCRENASCI-B29-Supplements` archive contains localization data, offline templates, icons, notice headers, supply posters and bridge banners. Its contents are checked at build time and excluded from the source, main ZIP, CI and MIT license.
+> Supply the original clients and game resources separately. Official tables, native libraries and media come from external inputs. The separate `BH2019-LOCRENASCI-B29-Supplements` archive contains localization data, offline templates, icons, notice headers, supply posters bridge banners, 17 Chinese story videos and the Chinese V2.9 promotional video. Its contents are checked at build time and excluded from the source, main ZIP, CI and MIT license.
 >
 > This unofficial preservation project is intended for personal study, research and nostalgia. Use inputs you have permission to use. Game assets belong to their respective rights holders. Please do not sell or upload finished builds, private saves or signing files.
 
@@ -101,10 +101,10 @@ The [universal Windows builder](https://github.com/ClearwSea/BH-LOCRENASCI-Build
 
 | File | Source | Purpose and updates |
 | --- | --- | --- |
-| `BH-LOCRENASCI-Builder-Base-Windows-x64.zip` | [Builder release](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/latest) | Extract and run `构建器.exe`. V0.2.0 uses [1.1.1](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/tag/v1.1.1) or a compatible version. |
-| `BH2019-LOCRENASCI-B29-Builder-Main-v0.2.0.zip` | [B29 release](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/latest) | Import the main ZIP for the GUI, server, patches and rules. |
-| `BH2019-LOCRENASCI-B29-Supplements-v0.1.0.zip` | [B29 V0.1.0](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/tag/v0.1.0) | Select this ZIP in the B29 GUI for localized data, templates and artwork. See [NOTICE](NOTICE.md). |
-| `SHA256SUMS.txt` | Each release page | Verify each ZIP against its release. Main and supplement versions can differ. Reuse the supplement if its hash matches. |
+| `BH-LOCRENASCI-Builder-Base-Windows-x64.zip` | [Builder release](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/latest) | Extract and run `构建器.exe`. V0.3.0 uses [1.1.1](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/tag/v1.1.1) or a compatible version. |
+| `BH2019-LOCRENASCI-B29-Builder-Main-v0.3.0.zip` | [B29 release](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/latest) | Import the main ZIP for the GUI, server, patches and rules. |
+| `BH2019-LOCRENASCI-B29-Supplements-v0.3.0.zip` | [B29 V0.3.0](https://github.com/ClearwSea/BH2019-LOCRENASCI-B29/releases/tag/v0.3.0) | Select this ZIP in the B29 GUI for localized data, templates, artwork and Chinese videos. See [NOTICE](NOTICE.md). |
+| `SHA256SUMS.txt` | Each release page | Check the base separately. Verify both B29 ZIPs against the V0.3.0 checksums. Download both even if you already have the V0.1.0 supplement. |
 | `client-resources.zip` | Generated locally | Import on the phone with the APK from the same build. |
 
 - **First run** — Extract the base to a short path such as `C:\BH3Builder`. Deep paths can prevent Android tools from starting. Run `构建器.exe`, click **导入构建主包** to import the main ZIP, select B29, then click **打开构建界面**.
@@ -127,12 +127,12 @@ Supply the first three inputs yourself. See [client references](#clients). You c
 
 | Build target | CLI argument | APK output |
 | --- | --- | --- |
-| A32 phone (`armeabi-v7a`) | 32-bit ARM support | `BH2019-LOCRENASCI-B29-v0.2.0-A32.apk` |
-| X86 emulator (`x86`) | 32-bit x86 support | `BH2019-LOCRENASCI-B29-v0.2.0-X86.apk` |
+| A32 phone (`armeabi-v7a`) | 32-bit ARM support | `BH2019-LOCRENASCI-B29-v0.3.0-A32.apk` |
+| X86 emulator (`x86`) | 32-bit x86 support | `BH2019-LOCRENASCI-B29-v0.3.0-X86.apk` |
 
 Both APKs are built together. There is no native 64-bit build. Select the four inputs and **输出目录**, then click **开始构建**. Paste long paths directly into the fields. Use **打开输出目录** to open the result or **复制输出路径** to copy the path into Explorer.
 
-Keep `client-resources.zip` (OBB and resources) and `receipt.json` (signing certificate information and file digests) alongside both APKs in `B29-v0.2.0/`.
+Keep `client-resources.zip` (OBB and resources) and `receipt.json` (signing certificate information and file digests) alongside both APKs in `B29-v0.3.0/`.
 
 For command-line builds, open PowerShell at the repository root. Set `$base` to the base directory, `$main` to the main ZIP, `$jp`, `$obb`, `$cn` and `$sup` to the four inputs above, and `$out` to a new empty output directory.
 
@@ -147,11 +147,11 @@ The first step checks the release files against the source and prepares `build/r
 ### Install and update
 
 1. Use Android 7.0 or later with 32-bit ARM (A32) or 32-bit x86 (X86) support. Transfer the matching APK and the shared `client-resources.zip` from the same build to the device.
-2. Install the APK, open **崩坏3·2019 独立版** and check the launcher version (`B29-V0.2.0 [A32]` or `B29-V0.2.0 [X86]`). If installation fails, check architecture and signing compatibility before uninstalling or clearing data.
+2. Install the APK, open **崩坏3·2019 独立版** and check the launcher version (`B29-V0.3.0 [A32]` or `B29-V0.3.0 [X86]`). If installation fails, check architecture and signing compatibility before uninstalling or clearing data.
 3. Import `client-resources.zip` in the launcher. Wait for completion. You do not need to extract it or copy the OBB separately.
 4. Use **存档编辑** to create a starter or max-level save or import a compatible save. Check the selected save and start the game. Read and respond to the user agreement if prompted.
 
-For V0.2.0, reuse the V0.1.0 supplement. Allow an extra 300 MB on the device for voice processing. If you return to V0.1.0, back up your save and reimport the original resource ZIP.
+**Upgrading to V0.3.0** requires both new ZIPs. Use the original signing key and import the newly built `client-resources.zip` in the launcher, even on an existing installation. The 17 Chinese story videos and the Chinese V2.9 promotional video are in the new supplement. Previously watched or skipped videos may stay marked as viewed. Allow another 300 MB for voice processing. See [known limitations](docs/KNOWN_ISSUES.md) before rolling back.
 5. For import errors, long paths and sign-in issues, see [known limitations](docs/KNOWN_ISSUES.md).
 
 <a id="source"></a>
@@ -178,7 +178,7 @@ For V0.2.0, reuse the V0.1.0 supplement. Allow an extra 300 MB on the device for
 <details>
 <summary>📱 Tested devices</summary>
 
-The V0.2.0 builds reached the bridge and displayed the update notice on an Android 12 phone and an Android 14 emulator using existing resources. Earlier tests covered Android 9, clean installation, resource import, both save types, sign-in, supplies and both Abyss modes. Coverage varies by build and device.
+The Android 12 phone and Android 14 emulator both imported the new resources over the previous resource layout and displayed the notice on the bridge. Earlier builds also covered Android 9 and clean installation. See [known limitations](docs/KNOWN_ISSUES.md).
 
 | Device | System | Target |
 | --- | --- | --- |
