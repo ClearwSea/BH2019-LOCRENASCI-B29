@@ -18,6 +18,7 @@
     <a href="https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/latest">🧱 下载通用底座</a> ·
     <a href="#start">🚀 快速上手</a> ·
     <a href="#build">🛠️ 构建说明</a> ·
+    <a href="#tested-devices">📱 什么设备能玩？</a> ·
     <a href="#source">📖 文档与源码</a> ·
     <a href="https://github.com/ClearwSea/BH-LOCRENASCI-Builder/blob/main/docs/agent-guide.md">🤖 Agent 协作</a> ·
     <a href="https://github.com/ClearwSea/BH2019-LOCRENASCI-B29">⭐ 点亮小星星</a>
@@ -169,9 +170,36 @@ $py = Join-Path $base 'tools/python/python.exe'
 **从旧版升级到 V0.3.0** 时，请同时下载新版主包和补充包，沿用原签名密钥重新构建。覆盖安装后，也要在启动页导入同次生成的 `client-resources.zip`。新版补充包提供 17 段国服中文剧情动画和 2.9 中文版宣传片《快雪迎春》。之前已观看或跳过的宣传片可能不会再次播放。首次启动建议额外预留 300 MB 处理语音资源。回退前请阅读[已知限制](docs/KNOWN_ISSUES.md)。
 5. 如遇资源导入异常、路径过长或签到显示问题，请先查阅[已知限制与排查](docs/KNOWN_ISSUES.md)。
 
+<a id="tested-devices"></a>
+
+## 📱 什么设备能玩？
+
+### 手机还是模拟器？
+
+需要 Android 7.0 或更高版本。手机能运行 32 位 ARM 应用就选 **A32**。模拟器支持 32 位 x86 应用就选 **X86**（实验性）。
+
+### 已实测的安卓手机
+
+| 手机 | 系统 | 处理器 | 内存 | 运行方式 |
+| --- | --- | --- | --- | --- |
+| OPPO PDRM00 | Android 12 | Snapdragon 865 | 8 GB | A32 |
+
+### 已实测的模拟器
+
+| 模拟器 | 系统 | 构建目标 | 测试范围 |
+| --- | --- | --- | --- |
+| 雷电模拟器 14.0.29.0 | Android 14 | X86 | 资源升级、舰桥及公告 |
+| 雷电模拟器 9.5.39.0 | Android 9 | X86 | 早期测试版 |
+
+V0.3.0 在 Android 12 手机和 Android 14 模拟器上完成旧版资源升级，进入舰桥并查看了公告。Android 9 与全新安装由早期版本验证。详见[已知限制](docs/KNOWN_ISSUES.md)。
+
+### 我的设备不在列表里怎么办？
+
+先确认系统能安装 Android APK，并支持 32 位 ARM 应用或具备可用的转译层。仅凭品牌或“64 位”无法判断。纯 64 位系统如果没有可用的转译层，建议选上表中的模拟器。
+
 <a id="source"></a>
 
-## 📚 详细参考、源码导航与实测列表
+## 📚 文档与源码
 
 <details>
 <summary>🧭 源码目录导航（点击展开）</summary>
@@ -187,19 +215,6 @@ $py = Join-Path $base 'tools/python/python.exe'
 | [`tools/release29/materialize.py`](tools/release29/materialize.py) | 核对主包、补充包与仓库源码，生成复核目录 |
 | [`server29/tests/`](server29/tests/) | 服务端业务、养成和玩法回归测试 |
 | [`tools/release29/test_release29.py`](tools/release29/test_release29.py) | 发布包与构建流程测试，所需输入见[源码与构建复核](docs/source.md) |
-
-</details>
-
-<details>
-<summary>📱 已实测设备列表（点击展开）</summary>
-
-V0.3.0 在 Android 12 手机和 Android 14 模拟器上完成旧版资源升级，进入舰桥并查看了公告。Android 9 与全新安装由早期版本验证。详见[已知限制](docs/KNOWN_ISSUES.md)。
-
-| 环境 | 系统 | 构建目标 |
-| --- | --- | --- |
-| OPPO PDRM00（Snapdragon 865，8 GB） | Android 12 | A32 手机 |
-| 雷电模拟器 14.0.29.0 | Android 14 | X86 |
-| 雷电模拟器 9.5.39.0 | Android 9 | X86，早期测试版 |
 
 </details>
 

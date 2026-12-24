@@ -18,7 +18,8 @@
     <a href="https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/latest">🧱 Download Universal Base</a> ·
     <a href="#start">🚀 Quick Start</a> ·
     <a href="#build">🛠️ Build Instructions</a> ·
-    <a href="#source">📖 Documentation and Source</a> ·
+    <a href="#tested-devices">📱 Will It Run on My Device?</a> ·
+    <a href="#source">📖 Docs &amp; Source</a> ·
     <a href="https://github.com/ClearwSea/BH-LOCRENASCI-Builder/blob/main/docs/agent-guide.en.md">🤖 Agent Guide</a> ·
     <a href="https://github.com/ClearwSea/BH2019-LOCRENASCI-B29">⭐ Star this repository</a>
   </p>
@@ -154,9 +155,36 @@ The first step checks the release files against the source and prepares `build/r
 **Upgrading to V0.3.0** requires both new ZIPs. Use the original signing key and import the newly built `client-resources.zip` in the launcher, even on an existing installation. The 17 Chinese story videos and the Chinese V2.9 promotional video are in the new supplement. Previously watched or skipped videos may stay marked as viewed. Allow another 300 MB for voice processing. See [known limitations](docs/KNOWN_ISSUES.md) before rolling back.
 5. For import errors, long paths and sign-in issues, see [known limitations](docs/KNOWN_ISSUES.md).
 
+<a id="tested-devices"></a>
+
+## 📱 Will It Run on My Device?
+
+### Phone or emulator?
+
+Requires Android 7.0 or later. Choose **A32** for phones that run 32-bit ARM apps. Choose **X86** (experimental) for emulators that run 32-bit x86 apps.
+
+### Tested Android phones
+
+| Phone | OS | Processor | RAM | Target |
+| --- | --- | --- | --- | --- |
+| OPPO PDRM00 | Android 12 | Snapdragon 865 | 8 GB | A32 |
+
+### Tested emulators
+
+| Emulator | OS | Target | Coverage |
+| --- | --- | --- | --- |
+| LDPlayer 14.0.29.0 | Android 14 | X86 | Resource upgrade, bridge and notices |
+| LDPlayer 9.5.39.0 | Android 9 | X86 | Earlier test build |
+
+The Android 12 phone and Android 14 emulator both imported the new resources over the previous resource layout and displayed the notice on the bridge. Earlier builds also covered Android 9 and clean installation. See [known limitations](docs/KNOWN_ISSUES.md).
+
+### What if my device isn’t listed?
+
+Check whether your system can install Android APKs and run 32-bit ARM apps natively or through translation. The brand or a 64-bit label alone cannot tell you. On a 64-bit-only system without working translation, try a listed emulator.
+
 <a id="source"></a>
 
-## 📚 Source, testing and references
+## 📚 Documentation and Source
 
 <details>
 <summary>🧭 Source directory guide</summary>
@@ -172,19 +200,6 @@ The first step checks the release files against the source and prepares `build/r
 | [`tools/release29/materialize.py`](tools/release29/materialize.py) | Check both release ZIPs against source and prepare the review directory |
 | [`server29/tests/`](server29/tests/) | Server, progression and gameplay tests |
 | [`tools/release29/test_release29.py`](tools/release29/test_release29.py) | Package and build tests. See [source and verification](docs/source.md) for prerequisites |
-
-</details>
-
-<details>
-<summary>📱 Tested devices</summary>
-
-The Android 12 phone and Android 14 emulator both imported the new resources over the previous resource layout and displayed the notice on the bridge. Earlier builds also covered Android 9 and clean installation. See [known limitations](docs/KNOWN_ISSUES.md).
-
-| Device | System | Target |
-| --- | --- | --- |
-| OPPO PDRM00 (Snapdragon 865, 8 GB) | Android 12 | A32 phone |
-| LDPlayer 14.0.29.0 | Android 14 | X86 |
-| LDPlayer 9.5.39.0 | Android 9 | X86, earlier test build |
 
 </details>
 
