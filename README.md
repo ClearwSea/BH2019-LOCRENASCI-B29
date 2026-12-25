@@ -137,6 +137,18 @@
 | **3. 国服 2.9 资源目录** | 选择 `com.miHoYo.enterprise.NGHSoD/files`，保留 `Data/data`、`Resources`、`StreamingAsb`、`assets` 等目录层级，提供数据表、美术和媒体资源。 |
 | **4. 独立补充资源 ZIP（`BH2019-LOCRENASCI-B29-Supplements`）** | 在「B29 补充包」选择与主包配套的 ZIP，提供中文化数据、离线模板、配套图片等，详见 [NOTICE](NOTICE.md)。 |
 
+### 网盘里这么多文件，我应该下载哪些？
+
+从[参考网盘](https://drive.google.com/drive/folders/1U5uptCrXs0wvHlpjF-bbF88SvTM2kHvV?usp=sharing)下载以下三份。无需 7.x PC 资源。分享名称可能与上表原名不同，按内容校验，不要靠改名解决版本不符。
+
+| 网盘文件 | 构建时怎么选 |
+| --- | --- |
+| `V2.9日服.apk` | 日服 APK，直接选择原文件 |
+| `V2.9日服.obb` | 日服 190 OBB，不解压，必须通过完整性校验 |
+| `V2.9国服Resources.zip` | 解压并选择包含 `Data/data`、`Resources`、`StreamingAsb`、`assets` 的 `files` 目录。跳过同级 `cache` |
+
+下载前预留三份原件、解压目录和构建空间。手机端导入本次构建输出的 `client-resources.zip`，不要导入上面的国服 ZIP。
+
 前三项请自行准备，见下方[客户端参考信息](#clients)。已有兼容的 2.9 存档 JSON 可在手机端导入，构建时无需提供。
 
 ### 选择构建目标
