@@ -122,18 +122,6 @@ The [universal Windows builder](https://github.com/ClearwSea/BH-LOCRENASCI-Build
 | **3. CN V2.9 resource directory** | Select `com.miHoYo.enterprise.NGHSoD/files`. Preserve `Data/data`, `Resources`, `StreamingAsb` and `assets` for tables, art and media. |
 | **4. Supplemental ZIP** | Select the matching ZIP under **B29 补充包** for localization, templates and images. See [NOTICE](NOTICE.md). |
 
-### Which files should I download?
-
-Get all three files from the [reference share](https://drive.google.com/drive/folders/1U5uptCrXs0wvHlpjF-bbF88SvTM2kHvV?usp=sharing). Skip 7.x PC assets. Share names may differ from the originals above. Check contents instead of renaming mismatched files.
-
-| Shared file | Builder input |
-| --- | --- |
-| `V2.9日服.apk` | Select the original file as the JP APK |
-| `V2.9日服.obb` | Select the intact JP 190 OBB. It must pass the integrity check |
-| `V2.9国服Resources.zip` | Extract and select `files` containing `Data/data`, `Resources`, `StreamingAsb` and `assets`. Skip the sibling `cache` folder |
-
-Allow space for all three downloads, the extracted folder and the build. On the device import the resulting `client-resources.zip`, never the CN input ZIP.
-
 Supply the first three inputs yourself. See [client references](#clients). You can import a compatible V2.9 JSON save on the phone later.
 
 ### Choose a build target
